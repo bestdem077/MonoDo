@@ -6,8 +6,8 @@ import com.example.data.ai.AiEndpointValidator
 import com.example.data.ai.AiProviderType
 import com.example.data.ai.AiTaskJsonParser
 import com.example.data.ai.AiTaskPromptBuilder
-import com.example.data.ai.AssemblyAiConfig
-import com.example.data.ai.AssemblyAiStreamingClient
+import com.example.data.ai.DeepgramConfig
+import com.example.data.ai.DeepgramStreamingClient
 import com.example.data.ai.ProviderCredentialConfig
 import com.example.data.model.BirthdayDateCalculator
 import com.example.data.model.BirthdayEntity
@@ -483,32 +483,43 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun `assemblyai streaming url builder encodes speech model language detection and hinglish prompt`() {
-        val hiConfig = AssemblyAiConfig(
+    fun `deepgram streaming url builder configures nova-3 hinglish multi languages smart format and omits api key`() {
+        val hinglishConfig = DeepgramConfig(
             apiKey = "placeholder-user-key",
-            speechModel = "assemblyai-stt-3-7-realtime",
-            languageCode = "hi",
-            prompt = AiCatalog.DEFAULT_HINGLISH_PROMPT
+            languageCode = "hi-Latn"
         )
-        val hiUrl = AssemblyAiStreamingClient.buildStreamingUrl(hiConfig)
-        assertTrue(hiUrl.startsWith("wss://streaming.assemblyai.com/v3/ws?"))
-        assertTrue(hiUrl.contains("sample_rate=16000"))
-        assertTrue(hiUrl.contains("speech_model=assemblyai-stt-3-7-realtime"))
-        assertTrue(hiUrl.contains("language_code=hi"))
-        assertTrue(hiUrl.contains("prompt=Hindi%20to%20hinglish%20roman%20script"))
-        assertFalse(hiUrl.contains("placeholder-user-key"))
+        val hinglishUrl = DeepgramStreamingClient.buildStreamingUrl(hinglishConfig)
+        assertTrue(hinglishUrl.startsWith("wss://api.deepgram.com/v1/listen?"))
+        assertTrue(hinglishUrl.contains("model=nova-3"))
+        assertTrue(hinglishUrl.contains("language=hi-Latn"))
+        assertTrue(hinglishUrl.contains("encoding=linear16"))
+        assertTrue(hinglishUrl.contains("sample_rate=16000"))
+        assertTrue(hinglishUrl.contains("channels=1"))
+        assertTrue(hinglishUrl.contains("interim_results=true"))
+        assertTrue(hinglishUrl.contains("smart_format=true"))
+        assertTrue(hinglishUrl.contains("punctuate=true"))
+        assertTrue(hinglishUrl.contains("endpointing=300"))
+        assertFalse(hinglishUrl.contains("placeholder-user-key"))
 
-        val autoConfig = AssemblyAiConfig(
-            apiKey = "placeholder-user-key",
-            speechModel = "universal-3-6-pro",
-            languageCode = "auto",
-            prompt = ""
+        val multiUrl = DeepgramStreamingClient.buildStreamingUrl(
+            DeepgramConfig(apiKey = "placeholder-user-key", languageCode = "multi")
         )
-        val autoUrl = AssemblyAiStreamingClient.buildStreamingUrl(autoConfig)
-        assertTrue(autoUrl.contains("speech_model=universal-3-6-pro"))
-        assertTrue(autoUrl.contains("language_detection=true"))
-        assertFalse(autoUrl.contains("language_code="))
-        assertFalse(autoUrl.contains("prompt="))
+        assertTrue(multiUrl.contains("model=nova-3"))
+        assertTrue(multiUrl.contains("language=multi"))
+
+        val enInUrl = DeepgramStreamingClient.buildStreamingUrl(
+            DeepgramConfig(apiKey = "placeholder-user-key", languageCode = "en-IN")
+        )
+        assertTrue(enInUrl.contains("language=en-IN"))
+
+        // Unknown / legacy language code safely normalizes back to Hinglish (hi-Latn)
+        assertEquals("hi-Latn", AiCatalog.normalizeDeepgramLanguage("unknown-code"))
+        assertEquals("Hinglish", AiCatalog.deepgramLanguageLabelFor("hi-Latn"))
+        assertEquals("Multi-Language", AiCatalog.deepgramLanguageLabelFor("multi"))
+        assertEquals("English (India)", AiCatalog.deepgramLanguageLabelFor("en-IN"))
+        assertEquals("Hindi", AiCatalog.deepgramLanguageLabelFor("hi"))
+        assertEquals("Global English", AiCatalog.deepgramLanguageLabelFor("en"))
+        assertEquals(5, AiCatalog.DEEPGRAM_LANGUAGES.size)
     }
 
     @Test

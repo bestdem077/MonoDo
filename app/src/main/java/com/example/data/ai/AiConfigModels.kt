@@ -22,22 +22,16 @@ data class ProviderCredentialConfig(
     val baseUrl: String = ""
 )
 
-data class AssemblyAiSpeechModelOption(
-    val id: String,
-    val label: String,
-    val badge: String? = null
-)
-
-data class AssemblyAiLanguageOption(
+data class DeepgramLanguageOption(
     val code: String,
-    val label: String
+    val label: String,
+    val subtitle: String
 )
 
-data class AssemblyAiConfig(
+data class DeepgramConfig(
     val apiKey: String = "",
-    val speechModel: String = AiCatalog.DEFAULT_SPEECH_MODEL,
-    val languageCode: String = "hi",
-    val prompt: String = AiCatalog.DEFAULT_HINGLISH_PROMPT
+    val model: String = AiCatalog.DEEPGRAM_MODEL,
+    val languageCode: String = AiCatalog.DEFAULT_DEEPGRAM_LANGUAGE
 )
 
 data class AiAssistantSettings(
@@ -45,7 +39,7 @@ data class AiAssistantSettings(
     val gemini: ProviderCredentialConfig = ProviderCredentialConfig(),
     val openRouter: ProviderCredentialConfig = ProviderCredentialConfig(),
     val custom: ProviderCredentialConfig = ProviderCredentialConfig(),
-    val assemblyAi: AssemblyAiConfig = AssemblyAiConfig()
+    val deepgram: DeepgramConfig = DeepgramConfig()
 ) {
     fun configFor(provider: AiProviderType): ProviderCredentialConfig = when (provider) {
         AiProviderType.GEMINI -> gemini
@@ -64,7 +58,7 @@ data class AiAssistantSettings(
 
     fun isActiveProviderReady(): Boolean = isProviderConfigured(activeProvider)
 
-    fun isAssemblyAiReady(): Boolean = assemblyAi.apiKey.isNotBlank() && assemblyAi.speechModel.isNotBlank()
+    fun isDeepgramReady(): Boolean = deepgram.apiKey.isNotBlank()
 }
 
 data class AiModelOption(
@@ -107,61 +101,59 @@ sealed interface VoiceDictationState {
 }
 
 object AiCatalog {
-    const val DEFAULT_SPEECH_MODEL = "assemblyai-stt-3-7-realtime"
-    const val DEFAULT_HINGLISH_PROMPT = "Hindi to hinglish roman script"
-    const val ASSEMBLY_AI_WS_BASE = "wss://streaming.assemblyai.com/v3/ws"
+    const val DEEPGRAM_MODEL = "nova-3"
+    const val DEFAULT_DEEPGRAM_LANGUAGE = "hi-Latn"
+    const val DEEPGRAM_WS_BASE = "wss://api.deepgram.com/v1/listen"
+    const val DEEPGRAM_PROJECTS_URL = "https://api.deepgram.com/v1/projects"
 
-    val SPEECH_MODELS: List<AssemblyAiSpeechModelOption> = listOf(
-        AssemblyAiSpeechModelOption(
-            id = "assemblyai-stt-3-7-realtime",
-            label = "AssemblyAI STT 3.7 Realtime",
-            badge = "NEW"
+    val DEEPGRAM_LANGUAGES: List<DeepgramLanguageOption> = listOf(
+        DeepgramLanguageOption(
+            code = "hi-Latn",
+            label = "Hinglish",
+            subtitle = "Hindi written in English (Roman) script"
         ),
-        AssemblyAiSpeechModelOption(
-            id = "assemblyai-stt-3-7-realtime-agent",
-            label = "AssemblyAI STT 3.7 Realtime Agent",
-            badge = "NEW"
+        DeepgramLanguageOption(
+            code = "multi",
+            label = "Multi-Language",
+            subtitle = "Auto Hindi + English code-switching"
         ),
-        AssemblyAiSpeechModelOption(
-            id = "universal-3-6-pro",
-            label = "Universal 3.6 Pro"
+        DeepgramLanguageOption(
+            code = "en-IN",
+            label = "English (India)",
+            subtitle = "Indian English accent & number formatting"
+        ),
+        DeepgramLanguageOption(
+            code = "hi",
+            label = "Hindi",
+            subtitle = "Hindi in Devanagari script"
+        ),
+        DeepgramLanguageOption(
+            code = "en",
+            label = "Global English",
+            subtitle = "General international English"
         )
     )
 
-    val LANGUAGES: List<AssemblyAiLanguageOption> = listOf(
-        AssemblyAiLanguageOption("auto", "Automatic Language Detection"),
-        AssemblyAiLanguageOption("en", "Global English"),
-        AssemblyAiLanguageOption("hi", "Hindi"),
-        AssemblyAiLanguageOption("mr", "Marathi"),
-        AssemblyAiLanguageOption("es", "Spanish"),
-        AssemblyAiLanguageOption("de", "German"),
-        AssemblyAiLanguageOption("fr", "French"),
-        AssemblyAiLanguageOption("pt", "Portuguese"),
-        AssemblyAiLanguageOption("it", "Italian"),
-        AssemblyAiLanguageOption("tr", "Turkish"),
-        AssemblyAiLanguageOption("nl", "Dutch"),
-        AssemblyAiLanguageOption("sv", "Swedish"),
-        AssemblyAiLanguageOption("no", "Norwegian"),
-        AssemblyAiLanguageOption("da", "Danish"),
-        AssemblyAiLanguageOption("fi", "Finnish"),
-        AssemblyAiLanguageOption("vi", "Vietnamese"),
-        AssemblyAiLanguageOption("ar", "Arabic"),
-        AssemblyAiLanguageOption("he", "Hebrew"),
-        AssemblyAiLanguageOption("ja", "Japanese"),
-        AssemblyAiLanguageOption("zh", "Chinese"),
-        AssemblyAiLanguageOption("ko", "Korean"),
-        AssemblyAiLanguageOption("af", "Afrikaans"),
-        AssemblyAiLanguageOption("ca", "Catalan"),
-        AssemblyAiLanguageOption("gl", "Galician"),
-        AssemblyAiLanguageOption("yue", "Cantonese")
-    )
-
-    fun languageLabelFor(code: String): String {
-        return LANGUAGES.firstOrNull { it.code.equals(code, ignoreCase = true) }?.label ?: code
+    fun normalizeDeepgramLanguage(code: String?): String {
+        val trimmed = code?.trim().orEmpty()
+        return DEEPGRAM_LANGUAGES
+            .firstOrNull { it.code.equals(trimmed, ignoreCase = true) }
+            ?.code
+            ?: DEFAULT_DEEPGRAM_LANGUAGE
     }
 
-    fun speechModelLabelFor(id: String): String {
-        return SPEECH_MODELS.firstOrNull { it.id.equals(id, ignoreCase = true) }?.label ?: id
+    fun deepgramLanguageLabelFor(code: String): String {
+        return DEEPGRAM_LANGUAGES
+            .firstOrNull { it.code.equals(code.trim(), ignoreCase = true) }
+            ?.label
+            ?: "Hinglish"
+    }
+
+    fun deepgramLanguageSubtitleFor(code: String): String {
+        return DEEPGRAM_LANGUAGES
+            .firstOrNull { it.code.equals(code.trim(), ignoreCase = true) }
+            ?.subtitle
+            ?: "Hindi written in English (Roman) script"
     }
 }
 

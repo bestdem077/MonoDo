@@ -75,7 +75,7 @@ import java.util.Locale
 
 /**
  * Swiss Paper AI Task Composer & Multi-Task Preview Checklist embedded inside CreateTaskSheet.
- * Supports natural text prompts (English / Hindi / Hinglish) + AssemblyAI Realtime Voice Dictation.
+ * Supports natural text prompts (English / Hindi / Hinglish) + Deepgram Nova-3 Realtime Voice Dictation.
  * User taps Stop to review/edit transcript, then taps Generate Tasks, reviews checklist, and confirms.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -106,7 +106,7 @@ fun AiTaskComposerPanel(
     val activeProvider = aiSettings.activeProvider
     val activeConfig = aiSettings.configFor(activeProvider)
     val isAiReady = aiSettings.isActiveProviderReady()
-    val isVoiceReady = aiSettings.isAssemblyAiReady()
+    val isVoiceReady = aiSettings.isDeepgramReady()
     val isListening = voiceState is VoiceDictationState.Listening
     val isConnectingVoice = voiceState is VoiceDictationState.Connecting
     val isGenerating = generationState is AiTaskGenerationState.Generating
@@ -119,7 +119,7 @@ fun AiTaskComposerPanel(
         } else {
             Toast.makeText(
                 context,
-                "Microphone permission is required for AssemblyAI voice dictation.",
+                "Microphone permission is required for Deepgram voice dictation.",
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -189,9 +189,9 @@ fun AiTaskComposerPanel(
                     )
                     Text(
                         text = if (isVoiceReady) {
-                            "Voice: ${AiCatalog.languageLabelFor(aiSettings.assemblyAi.languageCode)}"
+                            "Voice: Deepgram Nova-3 · ${AiCatalog.deepgramLanguageLabelFor(aiSettings.deepgram.languageCode)}"
                         } else {
-                            "Tap to add Gemini, OpenRouter, Custom or AssemblyAI key"
+                            "Tap to add Gemini, OpenRouter, Custom or Deepgram key"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.secondaryInk,
@@ -264,7 +264,7 @@ fun AiTaskComposerPanel(
                 }
             )
 
-            // Live Interim Transcript Strip (shown while AssemblyAI is streaming partial words)
+            // Live Interim Transcript Strip (shown while Deepgram Nova-3 is streaming live words)
             if (voiceState is VoiceDictationState.Listening && voiceState.interimTranscript.isNotBlank()) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(
@@ -352,7 +352,7 @@ fun AiTaskComposerPanel(
                         else -> {
                             Icon(
                                 imageVector = Icons.Default.Mic,
-                                contentDescription = "Dictate tasks with AssemblyAI",
+                                contentDescription = "Dictate tasks with Deepgram",
                                 tint = if (isVoiceReady) colors.accent else colors.secondaryInk,
                                 modifier = Modifier.size(15.dp)
                             )

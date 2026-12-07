@@ -28,7 +28,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.GraphicEq
@@ -93,13 +92,14 @@ fun AiSettingsSheet(
     fetchedModelsByProvider: Map<AiProviderType, List<AiModelOption>>,
     isFetchingModels: Boolean,
     connectionStatus: Pair<Boolean, String>?,
-    initialTab: Int = 0, // 0 = AI Providers, 1 = Voice (AssemblyAI)
+    initialTab: Int = 0, // 0 = AI Providers, 1 = Voice (Deepgram)
     onDismiss: () -> Unit,
     onSaveProviderConfig: (provider: AiProviderType, apiKey: String, modelId: String, baseUrl: String) -> Unit,
     onSetActiveProvider: (AiProviderType) -> Unit,
     onFetchModels: (provider: AiProviderType, draftApiKey: String, draftBaseUrl: String) -> Unit,
     onTestConnection: (provider: AiProviderType, draftApiKey: String, draftModelId: String, draftBaseUrl: String) -> Unit,
-    onSaveAssemblyAiConfig: (apiKey: String, speechModel: String, languageCode: String, prompt: String) -> Unit,
+    onSaveDeepgramConfig: (apiKey: String, languageCode: String) -> Unit,
+    onTestDeepgramConnection: (draftApiKey: String) -> Unit,
     onClearConnectionStatus: () -> Unit
 ) {
     val colors = MonoDoThemeTokens.colors
@@ -122,14 +122,10 @@ fun AiSettingsSheet(
     var showApiKey by remember(editingProvider) { mutableStateOf(false) }
     var showModelPickerDialog by remember { mutableStateOf(false) }
 
-    // Draft form state for AssemblyAI Voice tab
-    var assemblyApiKey by remember(settings.assemblyAi) { mutableStateOf(settings.assemblyAi.apiKey) }
-    var assemblySpeechModel by remember(settings.assemblyAi) { mutableStateOf(settings.assemblyAi.speechModel) }
-    var assemblyLanguageCode by remember(settings.assemblyAi) { mutableStateOf(settings.assemblyAi.languageCode) }
-    var assemblyPrompt by remember(settings.assemblyAi) { mutableStateOf(settings.assemblyAi.prompt) }
-    var showAssemblyKey by remember { mutableStateOf(false) }
-    var showSpeechModelDialog by remember { mutableStateOf(false) }
-    var showLanguageDialog by remember { mutableStateOf(false) }
+    // Draft form state for Deepgram Nova-3 Voice tab
+    var deepgramApiKey by remember(settings.deepgram) { mutableStateOf(settings.deepgram.apiKey) }
+    var deepgramLanguageCode by remember(settings.deepgram) { mutableStateOf(settings.deepgram.languageCode) }
+    var showDeepgramKey by remember { mutableStateOf(false) }
 
     val availableModels = fetchedModelsByProvider[editingProvider].orEmpty()
 
@@ -237,7 +233,7 @@ fun AiSettingsSheet(
                         .testTag("ai_settings_tab_providers")
                 )
                 AiSettingsSegmentTab(
-                    label = "Voice (AssemblyAI)",
+                    label = "Voice (Deepgram)",
                     icon = Icons.Default.Mic,
                     selected = selectedTab == 1,
                     onClick = {
@@ -716,7 +712,7 @@ fun AiSettingsSheet(
                     }
                 }
             } else {
-                // ==================== TAB 2: VOICE (ASSEMBLYAI REALTIME) ====================
+                // ==================== TAB 2: VOICE (DEEPGRAM NOVA-3) ====================
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -733,13 +729,13 @@ fun AiSettingsSheet(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "AssemblyAI Realtime Voice",
+                                text = "Deepgram Nova-3 Voice",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = colors.primaryInk,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Live 16kHz WebSocket speech-to-text for dictating tasks in English, Hindi, Hinglish & 20+ languages.",
+                                text = "Real-time 16kHz WebSocket speech-to-text with live words, Smart Format punctuation & native Hinglish support.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.secondaryInk,
                                 fontSize = 11.5.sp,
@@ -748,9 +744,9 @@ fun AiSettingsSheet(
                         }
                     }
 
-                    // AssemblyAI API Key
+                    // Deepgram API Key (masked with visibility toggle)
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        AiFieldLabel(icon = Icons.Default.Key, text = "ASSEMBLYAI API KEY")
+                        AiFieldLabel(icon = Icons.Default.Key, text = "DEEPGRAM API KEY")
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -761,10 +757,10 @@ fun AiSettingsSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             BasicTextField(
-                                value = assemblyApiKey,
-                                onValueChange = { assemblyApiKey = it },
+                                value = deepgramApiKey,
+                                onValueChange = { deepgramApiKey = it },
                                 singleLine = true,
-                                visualTransformation = if (showAssemblyKey) VisualTransformation.None else PasswordVisualTransformation(),
+                                visualTransformation = if (showDeepgramKey) VisualTransformation.None else PasswordVisualTransformation(),
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                                 textStyle = MaterialTheme.typography.bodyMedium.copy(
                                     color = colors.primaryInk,
@@ -775,12 +771,12 @@ fun AiSettingsSheet(
                                 modifier = Modifier
                                     .weight(1f)
                                     .padding(vertical = 8.dp)
-                                    .testTag("assembly_api_key_input"),
+                                    .testTag("deepgram_api_key_input"),
                                 decorationBox = { inner ->
                                     Box {
-                                        if (assemblyApiKey.isEmpty()) {
+                                        if (deepgramApiKey.isEmpty()) {
                                             Text(
-                                                text = "Paste your AssemblyAI API key...",
+                                                text = "Paste your Deepgram API key...",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = colors.mutedInk,
                                                 fontSize = 12.5.sp
@@ -791,12 +787,12 @@ fun AiSettingsSheet(
                                 }
                             )
                             IconButton(
-                                onClick = { showAssemblyKey = !showAssemblyKey },
+                                onClick = { showDeepgramKey = !showDeepgramKey },
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (showAssemblyKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                    contentDescription = if (showAssemblyKey) "Hide AssemblyAI key" else "Show AssemblyAI key",
+                                    imageVector = if (showDeepgramKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (showDeepgramKey) "Hide Deepgram key" else "Show Deepgram key",
                                     tint = colors.secondaryInk,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -804,7 +800,7 @@ fun AiSettingsSheet(
                         }
                     }
 
-                    // Speech Model Picker Row
+                    // Locked Speech Model Info Row (Nova-3)
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         AiFieldLabel(icon = Icons.Default.GraphicEq, text = "SPEECH MODEL")
                         Row(
@@ -813,116 +809,128 @@ fun AiSettingsSheet(
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(colors.surface)
                                 .border(1.dp, colors.border, RoundedCornerShape(10.dp))
-                                .clickable { showSpeechModelDialog = true }
-                                .padding(horizontal = 12.dp, vertical = 12.dp)
-                                .testTag("assembly_speech_model_picker"),
+                                .padding(horizontal = 12.dp, vertical = 11.dp)
+                                .testTag("deepgram_model_badge"),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = AiCatalog.speechModelLabelFor(assemblySpeechModel),
+                                    text = "Deepgram Nova-3",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = colors.primaryInk,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = assemblySpeechModel,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                    text = "Live interim words · Smart Format · KeepAlive",
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = colors.mutedInk,
                                     fontSize = 10.5.sp
                                 )
                             }
-                            Icon(
-                                imageVector = Icons.Default.ChevronRight,
-                                contentDescription = "Choose speech model",
-                                tint = colors.secondaryInk,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-
-                    // Language Picker Row
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        AiFieldLabel(icon = Icons.Default.Language, text = "LANGUAGE")
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(colors.surface)
-                                .border(1.dp, colors.border, RoundedCornerShape(10.dp))
-                                .clickable { showLanguageDialog = true }
-                                .padding(horizontal = 12.dp, vertical = 12.dp)
-                                .testTag("assembly_language_picker"),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(colors.accentSoft)
+                                    .border(1.dp, colors.accentBorder, RoundedCornerShape(7.dp))
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
                                 Text(
-                                    text = AiCatalog.languageLabelFor(assemblyLanguageCode),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = colors.primaryInk,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = if (assemblyLanguageCode == "auto") "Automatic detection across supported languages" else "Code: $assemblyLanguageCode",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.mutedInk,
-                                    fontSize = 11.sp
-                                )
-                            }
-                            Icon(
-                                imageVector = Icons.Default.ChevronRight,
-                                contentDescription = "Choose voice language",
-                                tint = colors.secondaryInk,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-
-                    // Voice Prompt (e.g., Hindi to hinglish roman script)
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            AiFieldLabel(icon = Icons.Default.Mic, text = "VOICE PROMPT (OPTIONAL)")
-                            if (assemblyPrompt != AiCatalog.DEFAULT_HINGLISH_PROMPT) {
-                                Text(
-                                    text = "Use Hinglish preset",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    text = AiCatalog.DEEPGRAM_MODEL,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
                                     color = colors.accent,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .clickable { assemblyPrompt = AiCatalog.DEFAULT_HINGLISH_PROMPT }
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.5.sp
                                 )
                             }
                         }
-                        AiPlainInputBox(
-                            value = assemblyPrompt,
-                            onValueChange = { assemblyPrompt = it },
-                            placeholder = "e.g., Hindi to hinglish roman script",
-                            testTag = "assembly_prompt_input"
-                        )
                     }
 
+                    // 1-Tap Voice Language Selector (5 Curated Options, Hinglish default)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        AiFieldLabel(icon = Icons.Default.Language, text = "VOICE LANGUAGE")
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            AiCatalog.DEEPGRAM_LANGUAGES.forEach { lang ->
+                                val isSelected = lang.code.equals(deepgramLanguageCode, ignoreCase = true)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (isSelected) colors.accentSoft else colors.surface)
+                                        .border(
+                                            width = if (isSelected) 1.3.dp else 1.dp,
+                                            color = if (isSelected) colors.accent else colors.border,
+                                            shape = RoundedCornerShape(10.dp)
+                                        )
+                                        .clickable {
+                                            HapticFeedbackHelper.performSelectionHaptic(view, haptic)
+                                            deepgramLanguageCode = lang.code
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                                        .testTag("deepgram_lang_${lang.code}"),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = lang.label,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = colors.primaryInk,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                                fontSize = 13.5.sp
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = lang.code,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                                color = if (isSelected) colors.accent else colors.mutedInk,
+                                                fontSize = 10.sp
+                                            )
+                                        }
+                                        Text(
+                                            text = lang.subtitle,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.secondaryInk,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    if (isSelected) {
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .size(20.dp)
+                                                .clip(CircleShape)
+                                                .background(colors.accent),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = "Selected language",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Save Voice Settings Button
                     Button(
                         onClick = {
                             HapticFeedbackHelper.performSelectionHaptic(view, haptic)
-                            onSaveAssemblyAiConfig(
-                                assemblyApiKey,
-                                assemblySpeechModel,
-                                assemblyLanguageCode,
-                                assemblyPrompt
+                            onSaveDeepgramConfig(
+                                deepgramApiKey,
+                                deepgramLanguageCode
                             )
                         },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(46.dp)
-                            .testTag("assembly_save_btn"),
+                            .testTag("deepgram_save_btn"),
                         shape = RoundedCornerShape(11.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = colors.accent,
@@ -939,6 +947,45 @@ fun AiSettingsSheet(
                             text = "Save Voice Settings",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    // Test Deepgram API Key Button
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(colors.surface)
+                            .border(1.dp, colors.border, RoundedCornerShape(10.dp))
+                            .clickable(enabled = !isFetchingModels) {
+                                HapticFeedbackHelper.performSelectionHaptic(view, haptic)
+                                onTestDeepgramConnection(deepgramApiKey)
+                            }
+                            .padding(vertical = 10.dp)
+                            .testTag("deepgram_test_btn"),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isFetchingModels) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = colors.accent
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = null,
+                                tint = colors.secondaryInk,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Test Deepgram Key",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.primaryInk,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
@@ -1104,211 +1151,6 @@ fun AiSettingsSheet(
         )
     }
 
-    // ==================== ASSEMBLYAI SPEECH MODEL PICKER ====================
-    if (showSpeechModelDialog) {
-        AlertDialog(
-            onDismissRequest = { showSpeechModelDialog = false },
-            containerColor = colors.surface,
-            title = {
-                Text(
-                    text = "Speech Model",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.primaryInk,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AiCatalog.SPEECH_MODELS.forEach { option ->
-                        val isSelected = option.id == assemblySpeechModel
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (isSelected) colors.accentSoft else colors.canvas)
-                                .border(
-                                    1.dp,
-                                    if (isSelected) colors.accent else colors.border,
-                                    RoundedCornerShape(10.dp)
-                                )
-                                .clickable {
-                                    assemblySpeechModel = option.id
-                                    showSpeechModelDialog = false
-                                }
-                                .padding(horizontal = 12.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = option.label,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = colors.primaryInk,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    if (option.badge != null) {
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(colors.accentSoft)
-                                                .border(1.dp, colors.accentBorder, RoundedCornerShape(6.dp))
-                                                .padding(horizontal = 5.dp, vertical = 1.dp)
-                                        ) {
-                                            Text(
-                                                text = option.badge,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = colors.accent,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 9.sp
-                                            )
-                                        }
-                                    }
-                                }
-                                Text(
-                                    text = option.id,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                    color = colors.mutedInk,
-                                    fontSize = 10.sp
-                                )
-                            }
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = "Selected",
-                                    tint = colors.accent,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showSpeechModelDialog = false }) {
-                    Text("Close", color = colors.secondaryInk)
-                }
-            }
-        )
-    }
-
-    // ==================== ASSEMBLYAI LANGUAGE PICKER (25 LANGUAGES) ====================
-    if (showLanguageDialog) {
-        var langSearch by remember { mutableStateOf("") }
-        val filteredLangs = remember(langSearch) {
-            if (langSearch.isBlank()) AiCatalog.LANGUAGES
-            else AiCatalog.LANGUAGES.filter {
-                it.label.contains(langSearch, ignoreCase = true) ||
-                    it.code.contains(langSearch, ignoreCase = true)
-            }
-        }
-        AlertDialog(
-            onDismissRequest = { showLanguageDialog = false },
-            containerColor = colors.surface,
-            title = {
-                Text(
-                    text = "Voice Language",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.primaryInk,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(colors.canvas)
-                            .border(1.dp, colors.border, RoundedCornerShape(10.dp))
-                            .padding(horizontal = 10.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = null,
-                            tint = colors.mutedInk,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        BasicTextField(
-                            value = langSearch,
-                            onValueChange = { langSearch = it },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodySmall.copy(color = colors.primaryInk),
-                            cursorBrush = SolidColor(colors.accent),
-                            modifier = Modifier.fillMaxWidth(),
-                            decorationBox = { inner ->
-                                Box {
-                                    if (langSearch.isEmpty()) {
-                                        Text(
-                                            text = "Search language...",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = colors.mutedInk
-                                        )
-                                    }
-                                    inner()
-                                }
-                            }
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 320.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        items(filteredLangs, key = { it.code }) { lang ->
-                            val isSelected = lang.code.equals(assemblyLanguageCode, ignoreCase = true)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (isSelected) colors.accentSoft else colors.canvas)
-                                    .border(
-                                        1.dp,
-                                        if (isSelected) colors.accent else colors.border,
-                                        RoundedCornerShape(10.dp)
-                                    )
-                                    .clickable {
-                                        assemblyLanguageCode = lang.code
-                                        if (lang.code == "hi" && assemblyPrompt.isBlank()) {
-                                            assemblyPrompt = AiCatalog.DEFAULT_HINGLISH_PROMPT
-                                        }
-                                        showLanguageDialog = false
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = lang.label,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.primaryInk,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                )
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Default.Check,
-                                        contentDescription = "Selected",
-                                        tint = colors.accent,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showLanguageDialog = false }) {
-                    Text("Close", color = colors.secondaryInk)
-                }
-            }
-        )
-    }
 }
 
 @Composable

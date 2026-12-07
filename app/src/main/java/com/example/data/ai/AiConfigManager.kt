@@ -4,8 +4,8 @@ import android.content.Context
 import android.content.SharedPreferences
 
 /**
- * Private on-device storage for user-entered LLM & AssemblyAI BYOK credentials.
- * Stored exclusively in Context.MODE_PRIVATE SharedPreferences and NEVER exported in JSON backups.
+ * Private on-device storage for user-entered LLM & Deepgram BYOK credentials.
+ * Stored exclusively in Context.MODE_PRIVATE SharedPreferences and NEVER exported in JSON or Cloud backups.
  */
 class AiConfigManager(context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences(
@@ -17,6 +17,8 @@ class AiConfigManager(context: Context) {
         val activeName = prefs.getString(KEY_ACTIVE_PROVIDER, AiProviderType.GEMINI.name)
         val activeProvider = AiProviderType.entries.firstOrNull { it.name == activeName }
             ?: AiProviderType.GEMINI
+
+        val storedDeepgramLang = prefs.getString(KEY_DEEPGRAM_LANGUAGE, AiCatalog.DEFAULT_DEEPGRAM_LANGUAGE)
 
         return AiAssistantSettings(
             activeProvider = activeProvider,
@@ -33,15 +35,10 @@ class AiConfigManager(context: Context) {
                 modelId = prefs.getString(KEY_CUSTOM_MODEL, "") ?: "",
                 baseUrl = prefs.getString(KEY_CUSTOM_BASE_URL, "") ?: ""
             ),
-            assemblyAi = AssemblyAiConfig(
-                apiKey = prefs.getString(KEY_ASSEMBLY_API_KEY, "") ?: "",
-                speechModel = prefs.getString(KEY_ASSEMBLY_MODEL, AiCatalog.DEFAULT_SPEECH_MODEL)
-                    ?.ifBlank { AiCatalog.DEFAULT_SPEECH_MODEL }
-                    ?: AiCatalog.DEFAULT_SPEECH_MODEL,
-                languageCode = prefs.getString(KEY_ASSEMBLY_LANGUAGE, "hi")
-                    ?.ifBlank { "hi" }
-                    ?: "hi",
-                prompt = prefs.getString(KEY_ASSEMBLY_PROMPT, AiCatalog.DEFAULT_HINGLISH_PROMPT) ?: ""
+            deepgram = DeepgramConfig(
+                apiKey = prefs.getString(KEY_DEEPGRAM_API_KEY, "") ?: "",
+                model = AiCatalog.DEEPGRAM_MODEL,
+                languageCode = AiCatalog.normalizeDeepgramLanguage(storedDeepgramLang)
             )
         )
     }
@@ -85,17 +82,18 @@ class AiConfigManager(context: Context) {
         return loadSettings()
     }
 
-    fun saveAssemblyAiConfig(
+    fun saveDeepgramConfig(
         apiKey: String,
-        speechModel: String,
-        languageCode: String,
-        prompt: String
+        languageCode: String
     ): AiAssistantSettings {
         prefs.edit()
-            .putString(KEY_ASSEMBLY_API_KEY, apiKey.trim())
-            .putString(KEY_ASSEMBLY_MODEL, speechModel.trim().ifBlank { AiCatalog.DEFAULT_SPEECH_MODEL })
-            .putString(KEY_ASSEMBLY_LANGUAGE, languageCode.trim().ifBlank { "hi" })
-            .putString(KEY_ASSEMBLY_PROMPT, prompt.trim())
+            .putString(KEY_DEEPGRAM_API_KEY, apiKey.trim())
+            .putString(KEY_DEEPGRAM_LANGUAGE, AiCatalog.normalizeDeepgramLanguage(languageCode))
+            // Clean up any legacy keys from older builds
+            .remove("assembly_api_key")
+            .remove("assembly_speech_model")
+            .remove("assembly_language_code")
+            .remove("assembly_prompt")
             .apply()
         return loadSettings()
     }
@@ -114,9 +112,7 @@ class AiConfigManager(context: Context) {
         private const val KEY_CUSTOM_API_KEY = "custom_api_key"
         private const val KEY_CUSTOM_MODEL = "custom_model"
         private const val KEY_CUSTOM_BASE_URL = "custom_base_url"
-        private const val KEY_ASSEMBLY_API_KEY = "assembly_api_key"
-        private const val KEY_ASSEMBLY_MODEL = "assembly_speech_model"
-        private const val KEY_ASSEMBLY_LANGUAGE = "assembly_language_code"
-        private const val KEY_ASSEMBLY_PROMPT = "assembly_prompt"
+        private const val KEY_DEEPGRAM_API_KEY = "deepgram_api_key"
+        private const val KEY_DEEPGRAM_LANGUAGE = "deepgram_language_code"
     }
 }

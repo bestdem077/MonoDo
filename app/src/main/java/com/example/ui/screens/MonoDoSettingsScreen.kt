@@ -480,7 +480,7 @@ fun MonoDoSettingsScreen(
 
         Spacer(modifier = Modifier.height(20.dp))
 
-        // 2.5 AI & Voice Assistant (BYOK: Gemini, OpenRouter, Custom Endpoint + AssemblyAI)
+        // 2.5 AI & Voice Assistant (BYOK: Gemini, OpenRouter, Custom Endpoint + Deepgram Nova-3)
         Text(
             text = "AI & VOICE ASSISTANT",
             style = MaterialTheme.typography.labelSmall,
@@ -494,7 +494,7 @@ fun MonoDoSettingsScreen(
         val activeAiProvider = aiSettings.activeProvider
         val activeAiConfig = aiSettings.configFor(activeAiProvider)
         val isAiReady = aiSettings.isActiveProviderReady()
-        val isVoiceReady = aiSettings.isAssemblyAiReady()
+        val isVoiceReady = aiSettings.isDeepgramReady()
 
         Box(
             modifier = Modifier
@@ -580,9 +580,9 @@ fun MonoDoSettingsScreen(
                         )
                         Text(
                             text = if (isVoiceReady) {
-                                "AssemblyAI Voice: ${AiCatalog.languageLabelFor(aiSettings.assemblyAi.languageCode)}"
+                                "Deepgram Nova-3: ${AiCatalog.deepgramLanguageLabelFor(aiSettings.deepgram.languageCode)}"
                             } else {
-                                "AssemblyAI realtime voice dictation · Optional"
+                                "Deepgram Nova-3 voice dictation · Optional"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = colors.mutedInk,
@@ -2179,8 +2179,11 @@ fun MonoDoSettingsScreen(
             onTestConnection = { provider, apiKey, modelId, baseUrl ->
                 viewModel.testAiProviderConnection(provider, apiKey, modelId, baseUrl)
             },
-            onSaveAssemblyAiConfig = { apiKey, speechModel, languageCode, prompt ->
-                viewModel.saveAssemblyAiConfig(apiKey, speechModel, languageCode, prompt)
+            onSaveDeepgramConfig = { apiKey, languageCode ->
+                viewModel.saveDeepgramConfig(apiKey, languageCode)
+            },
+            onTestDeepgramConnection = { apiKey ->
+                viewModel.testDeepgramConnection(apiKey)
             },
             onClearConnectionStatus = { viewModel.clearAiConnectionStatus() }
         )

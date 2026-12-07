@@ -18,8 +18,8 @@ android {
     minSdk = 24
     targetSdk = 36
 
-    val baseVersionCode = 12
-    val baseVersionName = "3.1.0"
+    val baseVersionCode = 13
+    val baseVersionName = "3.1.1"
     val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
     val ciReleaseTag = System.getenv("MONODO_RELEASE_TAG")?.takeIf { it.isNotBlank() }
 

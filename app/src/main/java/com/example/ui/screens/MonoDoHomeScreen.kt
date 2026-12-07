@@ -390,8 +390,11 @@ fun MonoDoHomeScreen(
                 onTestConnection = { provider, apiKey, modelId, baseUrl ->
                     viewModel.testAiProviderConnection(provider, apiKey, modelId, baseUrl)
                 },
-                onSaveAssemblyAiConfig = { apiKey, speechModel, languageCode, prompt ->
-                    viewModel.saveAssemblyAiConfig(apiKey, speechModel, languageCode, prompt)
+                onSaveDeepgramConfig = { apiKey, languageCode ->
+                    viewModel.saveDeepgramConfig(apiKey, languageCode)
+                },
+                onTestDeepgramConnection = { apiKey ->
+                    viewModel.testDeepgramConnection(apiKey)
                 },
                 onClearConnectionStatus = { viewModel.clearAiConnectionStatus() }
             )

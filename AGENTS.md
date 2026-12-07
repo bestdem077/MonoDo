@@ -1,103 +1,101 @@
-# MonoDo — Agent Context & Operational Guidelines
+# MonoDo — AI Agent Rulebook & Operational Guidelines
 
-This document serves as the single source of truth for AI agents and developers working on the **MonoDo** codebase. Read every rule carefully before making any code, Gradle, Manifest, or workflow changes.
-
----
-
-## 1. Project Overview & Official Identity
-
-- **App Name (`app_name`):** `MonoDo`
-- **Application ID (`applicationId`):** `com.aistudio.monodo.kxmpzq`
-- **Android Namespace (`namespace`):** `com.example`
-- **Official Public GitHub Repository:** `https://github.com/bestdem077/MonoDo`
-- **Latest Release API Endpoint:** `https://api.github.com/repos/bestdem077/MonoDo/releases/latest`
-- **Base Version:** `3.1.0` (`baseVersionCode = 12`, auto-incremented on GitHub Actions via `GITHUB_RUN_NUMBER`)
-- **Creator / Branding:** Created by Vishal D. (Vishal Dhangar)
-- **Platform:** Android (Jetpack Compose, Material 3, Kotlin Coroutines & Flow, Room Database v13)
-- **Core Value Proposition:** 100% offline, privacy-focused minimalist productivity workspace (Tasks, Monthly Calendar, Work Tracker, Habits, Birthdays, Notes, 7-day Trash, Custom PIN Lock, Widgets, Stats) with optional BYOK AI & AssemblyAI Voice Assistant and in-app GitHub Release updates.
-- **Visual Design Identity:** Swiss paper minimalist monochrome aesthetic (Light Paper, Dark Slate, Pure Black AMOLED) elevated with refined **Royal Blue** (`#2563EB`) accents.
+Single source of truth for **every AI agent and developer** modifying **MonoDo**. Read all rules before editing code, Gradle, Manifest, resources, or CI workflows.
 
 ---
 
-## 2. CRITICAL IN-PLACE UPDATE & PACKAGE IDENTITY LOCKS (NEVER BREAK!)
+## 1. Official Identity & Permanent Locks (NEVER BREAK)
 
-These rules exist to guarantee that every new APK built via GitHub Actions installs **cleanly over the user's existing MonoDo app WITHOUT installing a duplicate app and WITHOUT losing any user data**:
+These locks guarantee every new APK installs **cleanly in-place** over existing user installs with **zero data loss**:
 
-1. **NEVER CHANGE `applicationId`:**
-   - `applicationId` in `app/build.gradle.kts` **MUST ALWAYS remain `"com.aistudio.monodo.kxmpzq"`**.
-   - Changing `applicationId` causes Android to treat the update as a completely separate second app, leaving the user's tasks, notes, habits, and birthdays stranded in the old app!
-2. **NEVER CHANGE `namespace` OR `app_name`:**
-   - Keep `namespace = "com.example"` in `app/build.gradle.kts` and `<string name="app_name">MonoDo</string>` in `strings.xml`.
-3. **NEVER MODIFY OR REGENERATE SIGNING KEYSTORES:**
-   - **NEVER** modify, delete, or regenerate `debug.keystore`, `debug.keystore.base64`, `signingConfigs` in `app/build.gradle.kts`, or the fixed canonical keystore block in `.github/workflows/build-apk.yml`.
-   - Changing the signing certificate causes Android to reject in-place updates with *"App not installed as package conflicts with an existing package"*.
-4. **MONOTONICALLY INCREASING `versionCode`:**
-   - Never lower `baseVersionCode` below `12` (and keep `baseVersionName` strictly above the last published GitHub release so in-development builds never prompt to install older releases).
-   - Preserve the CI `GITHUB_RUN_NUMBER` + `MONODO_RELEASE_TAG` logic in `app/build.gradle.kts` and `.github/workflows/build-apk.yml` so every GitHub Release APK has a strictly higher `versionCode` and matching `BuildConfig.GITHUB_RELEASE_TAG`.
-5. **NON-DESTRUCTIVE ROOM MIGRATIONS ONLY:**
-   - `AppDatabase` is currently **Version 13**.
-   - Whenever modifying or adding Room tables/columns, **ALWAYS** increment the database version and provide an explicit non-destructive `Migration(oldVersion, newVersion)`. **NEVER** enable `fallbackToDestructiveMigration()` — doing so wipes user data on update.
-6. **APP LAUNCHER ICON GUARD:**
-   - Do **NOT** modify `ic_launcher*` or `ic_monodo_logo` unless the user explicitly asks to redesign/change the icon.
-7. **GITHUB REPOSITORY LOCK:**
-   - Keep `BuildConfig.GITHUB_REPO = "bestdem077/MonoDo"` so the in-app GitHub Release updater always points to the official public repository.
+| Field | Locked Value | Rule |
+|---|---|---|
+| `applicationId` | `com.aistudio.monodo.kxmpzq` | **FIXED FOREVER.** Never rename — changing creates a duplicate app and strands user data. |
+| `namespace` | `com.example` | **FIXED FOREVER.** Keep Kotlin package paths & `R` class intact. |
+| `app_name` | `MonoDo` | Keep in `strings.xml` and `metadata.json`. |
+| Launcher Icon / Logo | `ic_launcher*`, `ic_monodo_logo` | **NEVER** modify or regenerate unless the user explicitly asks to redesign the logo. |
+| Signing Keystore | `debug.keystore.base64`, `signingConfigs`, CI keystore block | **NEVER** modify, delete, or regenerate. Changing breaks in-place APK upgrades. |
+| GitHub Repo | `bestdem077/MonoDo` | Keep `BuildConfig.GITHUB_REPO` locked for in-app updates. |
+| Room Migrations | `AppDatabase` (**Version 13**) | **NEVER** enable `fallbackToDestructiveMigration()`. Always increment DB version with an explicit non-destructive `Migration(old, new)`. |
 
 ---
 
-## 3. Inviolable Product Constraints
+## 2. Semantic Versioning & Changelog Rules (Every Release)
 
-1. **NO LOGIN / NO SIGNUP / NO CLOUD DATA SYNC:**
-   - MonoDo's user data (tasks, notes, habits, birthdays, templates, stats) is strictly 100% offline and local-first.
-   - **NEVER** implement authentication flows, OAuth, Firebase Auth, Google Sign-In, Firestore sync, or account creation screens.
-   - Network access (`INTERNET`, `ACCESS_NETWORK_STATE`) is used **exclusively** for checking/downloading official public GitHub Releases (`bestdem077/MonoDo`). When offline, the app must continue working 100% silently with zero errors.
+Whenever shipping changes or preparing a GitHub push, bump the version cleanly and keep all files in sync:
 
-2. **ONBOARDING & WELCOME SCREEN (ONE-TIME ONLY):**
-   - `MonoDoOnboardingScreen.kt` collects the user's name, date of birth, and morning briefing preference on first launch.
-   - Committed synchronously via `UserProfileManager.saveProfile()` (`commit()`).
-   - Never shown again on subsequent opens unless the user triggers **"Reset All Data & Setup"** in Settings.
+- **Patch (`3.1.x`)**: Small UI tweaks, bug fixes, minor polish.
+- **Minor (`3.x.0`)**: New features, new tools/integrations, or schema additions.
+- **Major (`x.0.0`)**: Major architectural overhaul or full UX milestone.
+- **`baseVersionCode` (currently `13`)**: **ALWAYS strictly increase** (`>= 13`), never decrease. Preserve CI `GITHUB_RUN_NUMBER` + `MONODO_RELEASE_TAG` logic in `app/build.gradle.kts`.
 
-3. **IN-APP GITHUB UPDATE FLOW (`data/update/` + `AppUpdateSheet.kt`):**
-   - Queries `https://api.github.com/repos/bestdem077/MonoDo/releases/latest`.
-   - Compares remote `tag_name` against `BuildConfig.GITHUB_RELEASE_TAG` via `VersionComparator`.
-   - Downloads the APK with live progress into `cacheDir/updates/` **AND** exports a copy to the public **Downloads** folder (`MediaStore.Downloads` on Android 10+, zero storage permission needed).
-   - Supports BOTH:
-     - **Direct In-App Install** (via `FileProvider` + `REQUEST_INSTALL_PACKAGES`), and
-     - **Zero-Permission Fallback** ("Open Downloads Folder") for users who prefer installing manually from `Downloads/MonoDo-vX.Y.Z.apk`.
-
-4. **NAVIGATION TABS (4 PRIMARY DESTINATIONS + CENTER FAB):**
-   - **Tasks:** Inline Quick-Add + 1-Tap Deadline Chips, Smart Sections (Overdue, Today, Upcoming), Monthly Calendar toggle (Tasks + Birthdays), 7-Day Habit Dot Matrix, swipe gestures, tactile checkbox & strikethrough animation, reusable Task Templates, Zen Focus Mode, user's own birthday celebration banner, dismissible update banner.
-   - **Stats:** 7-day weekly bar chart & 28-day heatmap with Tap-to-Inspect tooltips, focus minutes, streak & completion analytics.
-   - **Center Floating '+' Button:** Royal Blue pill opening the Create/Edit Task & Templates bottom sheet.
-   - **Tools:**
-     1. **Notes:** Room-backed notes with pinning, search, category pills, Note-to-Task conversion.
-     2. **Pomodoro Timer:** Persistent background countdown with ongoing notification + exact alarm completion alert + focus stats logging.
-     3. **Birthdays:** Friends/family birthday tracker with 3h/4h pre-midnight & 12 AM exact alarms, search + Countdown/By-Month toggle, 1-Tap Wish Templates (Friend/Family/Formal), notification Copy/Share wish actions.
-     4. **Widgets:** Scrollable Agenda List widget (`MonoDoWidgetProvider`) & Focus Glance tile (`MonoDoQuickWidgetProvider`).
-   - **Settings:** Profile, 3 Themes (Light Paper / Dark Slate / Pure Black AMOLED), Morning Briefing & Doze-proof exact alarms, Pinned Today's Tasks card (opt-in), Biometric/PIN App Lock, JSON Backup & Restore (v6), **App Updates (GitHub)**, Clear Completed, Reset All.
-
-5. **CLEAN PRODUCTION & ZERO DUMMY DATA:**
-   - Start with a pristine empty database. Never inject dummy/mock tasks, notes, or birthdays on launch.
+**Files to sync on every version bump:**
+1. `app/build.gradle.kts` (`baseVersionCode`, `baseVersionName`)
+2. `app/src/main/res/values/strings.xml` (`app_version`)
+3. `.github/workflows/build-apk.yml` (fallback `BASE_VERSION` & `BASE_CODE` defaults only)
+4. `CHANGELOG.md` (add concise bullet points under the new version heading)
+5. `README.md` (update version badge/highlights for Minor/Major updates)
+6. `AGENTS.md` (update version & Room DB version if changed)
 
 ---
 
-## 4. Storage & Persistence Overview
+## 3. Visual Design & Feel Guardrails (Protect MonoDo's Identity)
 
-- **Room Database (`AppDatabase.kt`, Version 10):**
-  - `tasks` (`TaskEntity` + `TaskDao`)
-  - `notes` (`NoteEntity` + `NoteDao`)
-  - `habits` & `habit_logs` (`HabitEntity`, `HabitLogEntity`, `HabitDao`)
-  - `custom_categories` (`CustomCategoryEntity`, `CustomCategoryDao`)
-  - `focus_sessions` (`FocusSessionEntity`, `FocusSessionDao`)
-  - `birthdays` (`BirthdayEntity`, `BirthdayDao`)
-  - `routine_templates` (`RoutineTemplateEntity`, `RoutineTemplateDao`)
+- **Swiss Paper Minimalism + Single Accent:** Maintain crisp monochrome surfaces across all **3 themes** (`Light Paper`, `Dark Slate`, `Pure Black AMOLED`) with **Royal Blue (`#2563EB`)** as the primary accent.
+- **No "AI Slop" Aesthetics:** Avoid neon glows, noisy gradients, rainbow category tags, oversized decorative cards, or cluttered multi-row badges. Prefer tight typography, clean `1.dp` borders, compact inline metadata, and generous breathing room.
+- **Theme Token Discipline:** Always use `MonoDoThemeTokens.colors` (never hardcode light-only hex colors like `Color.Black` / `Color.White` on adaptive surfaces) so Light Paper, Dark Slate, and Pure Black AMOLED all stay crisp and legible.
+- **Zero Dummy Data:** Always boot cleanly into a pristine empty database; never pre-populate fake tasks, notes, or birthdays.
+
+---
+
+## 4. Android Compatibility Guardrails (`minSdk = 24` to `targetSdk = 36`)
+
+Every change must work smoothly on both older (Android 7–11) and latest (Android 12–16) devices:
+
+- **Edge-to-Edge & Insets:** Preserve `enableEdgeToEdge()`, `statusBarsPadding()`, `navigationBarsPadding()`, and `imePadding()` inside bottom sheets and forms so keyboards and gesture bars never cover inputs or primary buttons.
+- **Runtime Permissions:**
+  - Android 13+ (`Build.VERSION_CODES.TIRAMISU`): Always check & request `POST_NOTIFICATIONS` before arming reminders/briefings.
+  - Voice Dictation: Always check & request `RECORD_AUDIO` at runtime before opening `AudioRecord`; always release `AudioRecord` & close WebSocket on sheet dismiss / `onCleared()`.
+- **Exact Alarms & Background Delivery:** Guard `AlarmManager.canScheduleExactAlarms()` on Android 12+ (`API 31+`) with graceful fallback (`setAndAllowWhileIdle`), and preserve `ReminderBroadcastReceiver` boot/timezone/package-replaced rescheduling.
+- **Scoped Storage:** Never request legacy `READ/WRITE_EXTERNAL_STORAGE`. Use `MediaStore.Downloads` (API 29+) with cache/FileProvider fallback for APK downloads and `ActivityResultContracts.CreateDocument`/`GetContent` for JSON backup.
+- **Soft-Delete (7-Day Trash) Invariant:** Every task query, notification, alarm receiver, and home widget action MUST filter `deletedAt == null` so trashed tasks never fire ghost alerts or appear in widgets.
+
+---
+
+## 5. Privacy, Offline-First & BYOK AI/Voice Architecture
+
+- **100% Local User Data (No Accounts / No Cloud Sync):** Never add login, signup, OAuth, Firebase Auth, or Firestore sync. All tasks, notes, habits, work logs, birthdays, and templates stay strictly offline in Room.
+- **Allowed Network Uses (Opt-In / Silent-Offline Only):**
+  1. Official GitHub Releases updater (`bestdem077/MonoDo`).
+  2. User-configured **BYOK AI Providers** (`data/ai/`): **Google Gemini**, **OpenRouter**, and **Custom OpenAI-compatible Endpoints** — all 3 saved independently, strictly **1 Active** provider at a time.
+  3. User-configured **Deepgram Nova-3 Realtime Voice Streaming** (`wss://api.deepgram.com/v1/listen`, `Authorization: Token <key>`, fixed `model=nova-3`, 5 curated languages defaulting to Hinglish `hi-Latn`, live interim words + Smart Format + KeepAlive + CloseStream).
+  - Offline behavior must remain silent and non-blocking with zero crashes.
+- **BYOK Secret Safety:**
+  - **NEVER** hardcode API keys or tokens in source code, tests, `.env.example`, or docs.
+  - Store user keys strictly in private `SharedPreferences` (`AiConfigManager` → `monodo_ai_config_prefs`).
+  - Keep `monodo_ai_config_prefs.xml` and `monodo_user_prefs.xml` excluded from **JSON backups** AND **Android Auto Backup** (`backup_rules.xml`, `data_extraction_rules.xml`).
+  - Validate Custom Endpoint URLs (`AiEndpointValidator`: HTTPS for remote hosts, HTTP only for localhost/LAN), redact keys from error messages, and strictly sanitize/clamp LLM JSON output (`AiTaskJsonParser`).
+
+---
+
+## 6. Storage & Current App Map
+
+- **Room Database (`AppDatabase.kt`, Version 13):** `tasks` (with 7-day `deletedAt` Trash), `notes` (with validated `links`), `habits`, `habit_logs`, `custom_categories`, `focus_sessions` (linked to Work Streams), `birthdays` (custom wishes + exact eve time), `routine_templates`, `work_streams`.
 - **SharedPreferences:**
-  - `UserProfileManager.kt`: User profile, theme mode, App Lock toggle, Pinned Today notification toggle, Pomodoro persistence, dismissed update tag & last update check timestamp.
-  - `ReminderPreferences.kt`: Daily briefing alarm schedule.
+  - `UserProfileManager.kt`: Profile, onboarding flag, 3 theme modes, custom 4-digit salted SHA-256 App Lock PIN + Security Question/DOB recovery, Pinned Today toggle, Pomodoro/Work persistence, dismissed update tag.
+  - `AiConfigManager.kt`: Device-private BYOK credentials for Gemini, OpenRouter, Custom Endpoint, active provider, and Deepgram Nova-3 voice config.
+  - `ReminderPreferences.kt`: Daily Morning Briefing schedule.
+- **Navigation (4 Tabs + Center FAB):** `Tasks` | `Stats` | `+` (New Task / Templates / AI & Voice) | `Tools` (Notes, Work Tracker, Birthdays, Widgets) | `Settings` (Profile, 3 Themes, AI & Voice, Notifications, App Lock PIN, Recently Deleted 7-day Trash, JSON Backup v8, App Updates, Reset All).
 
 ---
 
-## 5. Testing & Verification
+## 7. Pre-Push GitHub Readiness Checklist (Mandatory)
 
-- **Pure JVM Unit Tests:** `app/src/test/java/com/example/ExampleUnitTest.kt`
-  - Command: `gradle :app:testDebugUnitTest --tests "com.example.ExampleUnitTest"`
-- **Compiler Verification:** Always run `compile_applet` after code changes.
+Before concluding any release or GitHub push prep:
+1. **Verify Locks:** `applicationId`, `namespace`, `app_name`, launcher icons, and signing configs unchanged.
+2. **Verify `.gitignore`:** `public/` (AI Studio screenshots), `.env`, `*.keystore`, `*.jks`, `debug.keystore`, `app/google-services.json`, `output_apks/`, `*.apk` are ignored; `.env.example` and `debug.keystore.base64` remain tracked.
+3. **Secret Scan:** Confirm zero hardcoded API keys (`AIza`, `sk-`, Deepgram keys) in `app/src`.
+4. **Version & Docs Sync:** `app/build.gradle.kts`, `strings.xml`, `build-apk.yml` fallback, `CHANGELOG.md`, and `README.md` match.
+5. **Build & Tests Pass:**
+   - Run `compile_applet`
+   - Run `gradle :app:testDebugUnitTest --tests "com.example.ExampleUnitTest"`

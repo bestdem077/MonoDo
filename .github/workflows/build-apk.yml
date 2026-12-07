@@ -107,8 +107,8 @@ jobs:
           SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
           BUILD_DATE=$(date -u +"%Y-%m-%d %H:%M UTC")
 
-          BASE_VERSION=$(grep 'val baseVersionName = ' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || echo "3.1.0")
-          BASE_CODE=$(grep 'val baseVersionCode = ' app/build.gradle.kts | head -n 1 | sed -E 's/[^0-9]*([0-9]+).*/\1/' || echo "12")
+          BASE_VERSION=$(grep 'val baseVersionName = ' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || echo "3.1.1")
+          BASE_CODE=$(grep 'val baseVersionCode = ' app/build.gradle.kts | head -n 1 | sed -E 's/[^0-9]*([0-9]+).*/\1/' || echo "13")
           VERSION_CODE=$((BASE_CODE + BUILD_NUM))
 
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then

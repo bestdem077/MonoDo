@@ -10,7 +10,7 @@ import com.example.data.ai.AiProviderClient
 import com.example.data.ai.AiProviderType
 import com.example.data.ai.AiTaskDraft
 import com.example.data.ai.AiTaskGenerationState
-import com.example.data.ai.AssemblyAiStreamingClient
+import com.example.data.ai.DeepgramStreamingClient
 import com.example.data.ai.ProviderCredentialConfig
 import com.example.data.ai.VoiceDictationState
 import com.example.data.db.AppDatabase
@@ -106,7 +106,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     private val userProfileManager = UserProfileManager(application)
     private val aiConfigManager = AiConfigManager(application)
     private val aiProviderClient = AiProviderClient()
-    private val assemblyAiClient = AssemblyAiStreamingClient()
+    private val deepgramClient = DeepgramStreamingClient()
 
     // Raw streams from DB
     val allTasks: StateFlow<List<TaskEntity>> = taskDao.getAllTasks()
@@ -218,7 +218,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
 
     private var updateDownloadJob: Job? = null
 
-    // BYOK AI Assistant & AssemblyAI Realtime Voice State
+    // BYOK AI Assistant & Deepgram Nova-3 Realtime Voice State
     private val _aiSettings = MutableStateFlow(aiConfigManager.loadSettings())
     val aiSettings: StateFlow<AiAssistantSettings> = _aiSettings.asStateFlow()
 
@@ -2615,7 +2615,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         _dismissedUpdateTag.value = tag
     }
 
-    // ==================== BYOK AI ASSISTANT & ASSEMBLYAI VOICE ====================
+    // ==================== BYOK AI ASSISTANT & DEEPGRAM VOICE ====================
 
     fun saveAiProviderConfig(
         provider: AiProviderType,
@@ -2649,22 +2649,39 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         _snackbarEvents.tryEmit(SnackbarEvent(msg))
     }
 
-    fun saveAssemblyAiConfig(
+    fun saveDeepgramConfig(
         apiKey: String,
-        speechModel: String,
-        languageCode: String,
-        prompt: String
+        languageCode: String
     ) {
-        val updated = aiConfigManager.saveAssemblyAiConfig(
+        val updated = aiConfigManager.saveDeepgramConfig(
             apiKey = apiKey,
-            speechModel = speechModel,
-            languageCode = languageCode,
-            prompt = prompt
+            languageCode = languageCode
         )
         _aiSettings.value = updated
-        val msg = "AssemblyAI voice settings saved"
+        val msg = "Deepgram voice settings saved"
         _aiConnectionStatus.value = true to msg
         _snackbarEvents.tryEmit(SnackbarEvent(msg))
+    }
+
+    fun testDeepgramConnection(draftApiKey: String) {
+        if (!AppUpdateManager.isOnline(getApplication())) {
+            _aiConnectionStatus.value = false to "You're offline. Connect to the internet to test Deepgram."
+            return
+        }
+        viewModelScope.launch {
+            _isFetchingModels.value = true
+            _aiConnectionStatus.value = null
+            val result = deepgramClient.testConnection(draftApiKey)
+            _isFetchingModels.value = false
+            result.fold(
+                onSuccess = { message ->
+                    _aiConnectionStatus.value = true to message
+                },
+                onFailure = { err ->
+                    _aiConnectionStatus.value = false to (err.message ?: "Deepgram connection test failed.")
+                }
+            )
+        }
     }
 
     fun clearAiConnectionStatus() {
@@ -2738,10 +2755,10 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startVoiceDictation() {
-        val assemblyConfig = _aiSettings.value.assemblyAi
-        if (assemblyConfig.apiKey.isBlank()) {
+        val deepgramConfig = _aiSettings.value.deepgram
+        if (deepgramConfig.apiKey.isBlank()) {
             _voiceDictationState.value = VoiceDictationState.Error(
-                "Add your AssemblyAI API key in Settings → AI & Voice to use voice dictation."
+                "Add your Deepgram API key in Settings → AI & Voice to use voice dictation."
             )
             return
         }
@@ -2755,8 +2772,8 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         stopVoiceDictation()
         _voiceDictationState.value = VoiceDictationState.Connecting
 
-        assemblyAiClient.start(
-            config = assemblyConfig,
+        deepgramClient.start(
+            config = deepgramConfig,
             scope = viewModelScope,
             onConnected = {
                 _voiceDictationState.value = VoiceDictationState.Listening(
@@ -2784,7 +2801,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                     _voiceDictationState.value = current.copy(interimTranscript = partial)
                 }
             },
-            onFinalTurn = { finalizedText ->
+            onFinalSegment = { finalizedText ->
                 val clean = finalizedText.trim()
                 if (clean.isNotBlank()) {
                     _aiPromptText.update { existing ->
@@ -2811,10 +2828,10 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     fun stopVoiceDictation() {
         voiceTimerJob?.cancel()
         voiceTimerJob = null
-        // Preserve any visible interim transcript if the user stops mid-sentence before end-of-turn
+        // Preserve any visible interim transcript if the user stops mid-sentence before finalization
         val currentListening = _voiceDictationState.value as? VoiceDictationState.Listening
         val leftoverInterim = currentListening?.interimTranscript?.trim().orEmpty()
-        assemblyAiClient.stop()
+        deepgramClient.stop()
         if (leftoverInterim.isNotBlank()) {
             _aiPromptText.update { existing ->
                 val base = existing.trimEnd()
@@ -2959,7 +2976,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         updateDownloadJob?.cancel()
         aiGenerateJob?.cancel()
         voiceTimerJob?.cancel()
-        assemblyAiClient.stop()
+        deepgramClient.stop()
         AppUpdateManager.cancelActiveDownload()
     }
 }

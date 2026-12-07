@@ -1,4 +1,4 @@
-# MonoDo — Minimalist Task, Work & AI Workspace (v3.1.0)
+# MonoDo — Minimalist Task, Work & AI Workspace (v3.1.1)
 
 <p align="center">
   <b>Crafted with Focus by Vishal Dhangar</b><br>
@@ -17,15 +17,15 @@
 > - **Signing Keystore:** Keep `debug.keystore.base64`, `signingConfigs` in `app/build.gradle.kts`, and the canonical keystore block in `.github/workflows/build-apk.yml` untouched.
 > - **Database Migrations:** Always increment Room DB version with non-destructive `Migration` blocks (never use `fallbackToDestructiveMigration()`).
 >
-> Changing `applicationId` or the signing key breaks Android in-place updates, installs a duplicate app, and strands existing user data. Always read `AGENTS.md` before modifying Gradle, Manifest, or build files.
+> Changing `applicationId` or the signing key breaks Android in-place updates, installs a duplicate app, and strands existing user data. Always follow [`AGENTS.md`](./AGENTS.md) and update [`CHANGELOG.md`](./CHANGELOG.md) on every release.
 
 ---
 
-## Key Features (v3.1.0)
+## Key Features (v3.1.1)
 
 - **Swiss Minimalist UI with Royal Blue Accents:** High-contrast Light Paper, Dark Slate, and Pure Black AMOLED themes crafted with Jetpack Compose and Material 3.
 - **BYOK AI Task Assistant (Settings → AI & Voice):** Bring your own API key for **Google Gemini**, **OpenRouter**, or any **Custom OpenAI-compatible Endpoint** (fetch live models or enter a custom Model ID; 1 active provider at a time). Describe tasks naturally in English, Hindi, or Hinglish to generate structured multi-task checklists with priority, category, due date, exact reminder alarms, recurrence, and subtasks.
-- **AssemblyAI Realtime Voice Dictation:** Stream live 16 kHz microphone audio directly into the New Task AI composer with selectable Speech Models (`AssemblyAI STT 3.7 Realtime`, `AssemblyAI STT 3.7 Realtime Agent`, `Universal 3.6 Pro`), 25 languages including Hindi/Hinglish, and editable transcript review before generation.
+- **Deepgram Nova-3 Realtime Voice Dictation:** Stream live 16 kHz microphone audio directly into the New Task AI composer with Deepgram **Nova-3**, Smart Format punctuation, live interim words, `KeepAlive` stability, and 5 curated languages (**Hinglish `hi-Latn`**, **Multi-Language `multi`**, **English India `en-IN`**, **Hindi `hi`**, and **Global English `en`**) with editable transcript review before generation.
 - **Work Tracker (Pomodoro Blocks per Work Stream):** Track cumulative focus blocks (e.g., 25m / 50m custom) per work stream (Research, Scripting, Editing, etc.) with Today, Weekly, and All-Time breakdowns while keeping breaks unlogged.
 - **7-Day Recently Deleted Tasks (Trash):** Accidentally deleted tasks remain recoverable in Settings → **Recently Deleted Tasks** for 7 days before automatic purge.
 - **Custom 4-Digit App Lock PIN & Recovery:** Dedicated on-device salted SHA-256 4-digit PIN lock with random PIN generator and Security Question + Date of Birth recovery.
@@ -40,7 +40,7 @@
 Whenever code is pushed to this repository, a new versioned APK is automatically built and published to GitHub Releases.
 
 1. Open the **[Releases](../../releases)** tab of this repository (or use **Settings → App Updates** inside MonoDo).
-2. Download **`MonoDo-latest.apk`** or **`MonoDo-v3.1.0.X.apk`**.
+2. Download **`MonoDo-latest.apk`** or **`MonoDo-v3.1.1.X.apk`**.
 3. Install directly over your existing MonoDo app — the package ID (`com.aistudio.monodo.kxmpzq`) and signing key stay identical so all your local data is preserved.
 
 ---
@@ -50,7 +50,7 @@ Whenever code is pushed to this repository, a new versioned APK is automatically
 - **Platform:** Native Android (API 24 to 36)
 - **Language:** Kotlin + Jetpack Compose + Material Design 3
 - **Local Persistence:** Room Database (v13, non-destructive migrations) + Device-Private SharedPreferences + Kotlin Coroutines & Flow
-- **Networking (Optional):** OkHttp (in-app GitHub Release updater, user-configured BYOK LLM REST APIs, and AssemblyAI v3 WebSocket streaming)
+- **Networking (Optional):** OkHttp (in-app GitHub Release updater, user-configured BYOK LLM REST APIs, and Deepgram Nova-3 WebSocket streaming)
 - **Architecture:** Clean MVVM (`TaskViewModel`)
 - **CI/CD:** GitHub Actions (`.github/workflows/build-apk.yml`)
 
@@ -59,6 +59,6 @@ Whenever code is pushed to this repository, a new versioned APK is automatically
 ## Developer & Credits
 
 - **Creator & Lead Developer:** **Vishal Dhangar**
-- **Project:** MonoDo (`v3.1.0`)
+- **Project:** MonoDo (`v3.1.1`)
 - **Package ID:** `com.aistudio.monodo.kxmpzq`
 - **License:** Open Source

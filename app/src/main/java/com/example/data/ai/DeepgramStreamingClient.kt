@@ -7,8 +7,10 @@ import android.media.MediaRecorder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -16,24 +18,40 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
+import java.io.IOException
 import java.net.URLEncoder
-import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
+data class DeepgramTranscriptEvent(
+    val transcript: String,
+    val isFinal: Boolean,
+    val speechFinal: Boolean
+)
+
 /**
- * Real-time AssemblyAI Universal Streaming v3 WebSocket voice dictation client.
- * Captures 16 kHz 16-bit mono PCM audio from the device microphone and streams binary audio frames
- * directly to wss://streaming.assemblyai.com/v3/ws using the user's own AssemblyAI API key.
+ * Real-time Deepgram Nova-3 WebSocket voice dictation client.
+ * Captures 16 kHz, 16-bit, mono PCM audio (encoding=linear16) from the device microphone and
+ * streams binary frames directly to wss://api.deepgram.com/v1/listen with:
+ * - Authorization: Token <USER_API_KEY>
+ * - model=nova-3
+ * - language=hi-Latn (Hinglish) | multi | en-IN | hi | en
+ * - interim_results=true, smart_format=true, punctuate=true, endpointing=300
+ * - Periodic KeepAlive frames every 8s and graceful CloseStream flush on stop.
  *
  * Caller MUST verify Manifest.permission.RECORD_AUDIO has been granted before calling start().
  */
-class AssemblyAiStreamingClient {
+class DeepgramStreamingClient {
 
     private val wsClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS) // Required for persistent WebSockets
         .pingInterval(20, TimeUnit.SECONDS)
+        .build()
+
+    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
         .build()
 
     private val isActiveSession = AtomicBoolean(false)
@@ -46,39 +64,77 @@ class AssemblyAiStreamingClient {
     private var recordingJob: Job? = null
 
     @Volatile
+    private var keepAliveJob: Job? = null
+
+    @Volatile
     private var activeApiKey: String = ""
-
-    @Volatile
-    private var lastFinalizedTurnOrder: Int = -1
-
-    @Volatile
-    private var pendingTurnOrder: Int = -1
-
-    @Volatile
-    private var pendingTurnText: String = ""
-
-    @Volatile
-    private var activeOnFinalTurn: ((String) -> Unit)? = null
 
     @Volatile
     private var activeOnStopped: (() -> Unit)? = null
 
+    /**
+     * Validates a user-entered Deepgram API key against Deepgram's /v1/projects endpoint
+     * (never logs or exposes the API key in error strings).
+     */
+    suspend fun testConnection(rawApiKey: String): Result<String> = withContext(Dispatchers.IO) {
+        val cleanKey = rawApiKey.trim()
+        if (cleanKey.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Enter your Deepgram API key first."))
+        }
+        val request = Request.Builder()
+            .url(AiCatalog.DEEPGRAM_PROJECTS_URL)
+            .header("Authorization", "Token $cleanKey")
+            .get()
+            .build()
+
+        try {
+            httpClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                when {
+                    response.isSuccessful -> {
+                        Result.success("Deepgram API key verified · Ready for Nova-3 live dictation")
+                    }
+                    response.code == 401 || response.code == 403 -> {
+                        Result.failure(IOException("Deepgram rejected this API key (HTTP ${response.code}). Check your key in Deepgram Console."))
+                    }
+                    else -> {
+                        val parsedErr = runCatching {
+                            val obj = JSONObject(body)
+                            obj.optString("err_msg", obj.optString("message", ""))
+                        }.getOrNull().orEmpty()
+                        val msg = if (parsedErr.isNotBlank()) {
+                            "Deepgram (${response.code}): $parsedErr"
+                        } else {
+                            "Deepgram connection check failed (HTTP ${response.code})."
+                        }
+                        Result.failure(IOException(AiEndpointValidator.redactSecrets(msg, listOf(cleanKey))))
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            val safe = AiEndpointValidator.redactSecrets(
+                e.message ?: "Unable to reach Deepgram servers.",
+                listOf(cleanKey)
+            )
+            Result.failure(IOException(safe, e))
+        }
+    }
+
     fun start(
-        config: AssemblyAiConfig,
+        config: DeepgramConfig,
         scope: CoroutineScope,
         onConnected: () -> Unit,
         onPartialTranscript: (String) -> Unit,
-        onFinalTurn: (String) -> Unit,
+        onFinalSegment: (String) -> Unit,
         onError: (String) -> Unit,
         onStopped: () -> Unit
     ) {
         val cleanKey = config.apiKey.trim()
         if (cleanKey.isBlank()) {
-            onError("AssemblyAI API key is missing. Add it in Settings → AI & Voice.")
+            onError("Deepgram API key is missing. Add it in Settings → AI & Voice.")
             return
         }
 
-        // Stop any stale session first
         if (isActiveSession.get()) {
             stop()
         }
@@ -86,17 +142,12 @@ class AssemblyAiStreamingClient {
         isActiveSession.set(true)
         isStopping.set(false)
         activeApiKey = cleanKey
-        lastFinalizedTurnOrder = -1
-        pendingTurnOrder = -1
-        pendingTurnText = ""
-        activeOnFinalTurn = onFinalTurn
         activeOnStopped = onStopped
 
         val wsUrl = buildStreamingUrl(config)
         val request = Request.Builder()
             .url(wsUrl)
-            // AssemblyAI v3 Streaming expects raw API key in Authorization header (no "Bearer " prefix)
-            .header("Authorization", cleanKey)
+            .header("Authorization", "Token $cleanKey")
             .build()
 
         val listener = object : WebSocketListener() {
@@ -106,6 +157,7 @@ class AssemblyAiStreamingClient {
                     return
                 }
                 onConnected()
+                startKeepAliveLoop(ws, scope)
                 startAudioCapture(
                     ws = ws,
                     scope = scope,
@@ -119,30 +171,32 @@ class AssemblyAiStreamingClient {
 
             override fun onMessage(ws: WebSocket, text: String) {
                 if (!isActiveSession.get()) return
-                handleServerMessage(
-                    rawJson = text,
-                    onPartialTranscript = onPartialTranscript,
-                    onFinalTurn = onFinalTurn,
-                    onError = { err ->
-                        val safe = AiEndpointValidator.redactSecrets(err, listOf(activeApiKey))
-                        cleanupInternal(notifyStopped = false)
-                        onError(safe)
-                    },
-                    onTerminated = {
-                        flushPendingTurnIfNeeded()
-                        cleanupInternal(notifyStopped = true)
+                val errorFromServer = parseServerError(text)
+                if (errorFromServer != null) {
+                    val safe = AiEndpointValidator.redactSecrets(errorFromServer, listOf(activeApiKey))
+                    cleanupInternal(notifyStopped = false)
+                    onError(safe)
+                    return
+                }
+
+                val event = parseResultsMessage(text) ?: return
+                if (event.isFinal) {
+                    onPartialTranscript("")
+                    if (event.transcript.isNotBlank()) {
+                        onFinalSegment(event.transcript)
                     }
-                )
+                } else {
+                    onPartialTranscript(event.transcript)
+                }
             }
 
             override fun onClosing(ws: WebSocket, code: Int, reason: String) {
                 ws.close(1000, null)
                 if (!isStopping.get()) {
-                    flushPendingTurnIfNeeded()
                     if (code != 1000 && reason.isNotBlank()) {
                         val safe = AiEndpointValidator.redactSecrets(reason, listOf(activeApiKey))
                         cleanupInternal(notifyStopped = false)
-                        onError("Voice stream closed ($code): $safe")
+                        onError("Deepgram voice stream closed ($code): $safe")
                     } else {
                         cleanupInternal(notifyStopped = true)
                     }
@@ -151,7 +205,6 @@ class AssemblyAiStreamingClient {
 
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
                 if (isActiveSession.get()) {
-                    flushPendingTurnIfNeeded()
                     cleanupInternal(notifyStopped = true)
                 }
             }
@@ -163,10 +216,11 @@ class AssemblyAiStreamingClient {
                 }
                 val httpCode = response?.code
                 val baseMsg = when (httpCode) {
-                    401, 403 -> "AssemblyAI rejected your API key (HTTP $httpCode). Verify it in Settings → AI & Voice."
-                    400 -> "AssemblyAI rejected the stream configuration (HTTP 400). Try another Speech Model or Language."
-                    429 -> "AssemblyAI rate limit reached (HTTP 429). Try again shortly."
-                    else -> t.message ?: "Unable to connect to AssemblyAI voice streaming."
+                    401, 403 -> "Deepgram rejected your API key (HTTP $httpCode). Verify it in Settings → AI & Voice."
+                    400 -> "Deepgram rejected the stream parameters (HTTP 400). Try switching Voice Language (e.g. Multi-Language)."
+                    402 -> "Deepgram account balance or quota reached (HTTP 402)."
+                    429 -> "Deepgram rate limit reached (HTTP 429). Try again shortly."
+                    else -> t.message ?: "Unable to connect to Deepgram live streaming."
                 }
                 val safeMsg = AiEndpointValidator.redactSecrets(baseMsg, listOf(activeApiKey))
                 cleanupInternal(notifyStopped = false)
@@ -180,22 +234,22 @@ class AssemblyAiStreamingClient {
     fun stop() {
         if (!isActiveSession.get() && webSocket == null && recordingJob == null) return
         isStopping.set(true)
-        flushPendingTurnIfNeeded()
 
         recordingJob?.cancel()
         recordingJob = null
+        keepAliveJob?.cancel()
+        keepAliveJob = null
 
         val ws = webSocket
         webSocket = null
         if (ws != null) {
-            runCatching { ws.send("""{"type":"Terminate"}""") }
+            runCatching { ws.send("""{"type":"CloseStream"}""") }
             runCatching { ws.close(1000, "User stopped dictation") }
         }
 
         isActiveSession.set(false)
         val callback = activeOnStopped
         activeOnStopped = null
-        activeOnFinalTurn = null
         callback?.invoke()
     }
 
@@ -205,6 +259,8 @@ class AssemblyAiStreamingClient {
 
         recordingJob?.cancel()
         recordingJob = null
+        keepAliveJob?.cancel()
+        keepAliveJob = null
 
         val ws = webSocket
         webSocket = null
@@ -214,9 +270,20 @@ class AssemblyAiStreamingClient {
 
         val callback = activeOnStopped
         activeOnStopped = null
-        activeOnFinalTurn = null
         if (notifyStopped && wasActive) {
             callback?.invoke()
+        }
+    }
+
+    private fun startKeepAliveLoop(ws: WebSocket, scope: CoroutineScope) {
+        keepAliveJob?.cancel()
+        keepAliveJob = scope.launch(Dispatchers.IO) {
+            while (isActive && isActiveSession.get() && !isStopping.get()) {
+                delay(KEEP_ALIVE_INTERVAL_MS)
+                if (isActiveSession.get() && !isStopping.get()) {
+                    runCatching { ws.send("""{"type":"KeepAlive"}""") }
+                }
+            }
         }
     }
 
@@ -287,108 +354,67 @@ class AssemblyAiStreamingClient {
         }
     }
 
-    private fun handleServerMessage(
-        rawJson: String,
-        onPartialTranscript: (String) -> Unit,
-        onFinalTurn: (String) -> Unit,
-        onError: (String) -> Unit,
-        onTerminated: () -> Unit
-    ) {
-        val obj = runCatching { JSONObject(rawJson) }.getOrNull() ?: return
-        val type = obj.optString("type", "")
-
-        if (obj.has("error") && !obj.isNull("error")) {
-            val err = obj.optString("error", "").ifBlank { "AssemblyAI streaming error." }
-            onError(err)
-            return
-        }
-
-        when (type) {
-            "Begin" -> {
-                // Streaming session established cleanly
-            }
-            "Turn" -> {
-                val transcript = obj.optString("transcript", "").trim()
-                val turnOrder = obj.optInt("turn_order", -1)
-                val isFormatted = obj.optBoolean("turn_is_formatted", false)
-                val endOfTurn = obj.optBoolean("end_of_turn", false)
-
-                // If a previous unformatted end-of-turn was waiting and a newer turn started, flush it first
-                if (pendingTurnText.isNotBlank() && turnOrder > pendingTurnOrder && pendingTurnOrder > lastFinalizedTurnOrder) {
-                    val toFlush = pendingTurnText
-                    lastFinalizedTurnOrder = pendingTurnOrder
-                    pendingTurnText = ""
-                    pendingTurnOrder = -1
-                    onFinalTurn(toFlush)
-                }
-
-                if (isFormatted && transcript.isNotBlank()) {
-                    if (turnOrder < 0 || turnOrder > lastFinalizedTurnOrder) {
-                        lastFinalizedTurnOrder = if (turnOrder >= 0) turnOrder else lastFinalizedTurnOrder + 1
-                        pendingTurnText = ""
-                        pendingTurnOrder = -1
-                        onPartialTranscript("")
-                        onFinalTurn(transcript)
-                    }
-                } else {
-                    if (endOfTurn && transcript.isNotBlank()) {
-                        pendingTurnOrder = if (turnOrder >= 0) turnOrder else lastFinalizedTurnOrder + 1
-                        pendingTurnText = transcript
-                    }
-                    onPartialTranscript(transcript)
-                }
-            }
-            "Termination" -> {
-                onTerminated()
-            }
-        }
-    }
-
-    private fun flushPendingTurnIfNeeded() {
-        val text = pendingTurnText.trim()
-        val order = pendingTurnOrder
-        if (text.isNotBlank() && order > lastFinalizedTurnOrder) {
-            lastFinalizedTurnOrder = order
-            pendingTurnText = ""
-            pendingTurnOrder = -1
-            activeOnFinalTurn?.invoke(text)
-        }
-    }
-
     companion object {
         const val SAMPLE_RATE_HZ = 16_000
         // 100 ms of 16 kHz, 16-bit mono PCM audio = 1600 samples * 2 bytes = 3200 bytes
         private const val CHUNK_BYTES = 3_200
+        private const val KEEP_ALIVE_INTERVAL_MS = 8_000L
 
         /**
-         * Builds the AssemblyAI v3 Streaming WebSocket URL from user settings.
-         * Pure helper so JVM unit tests can validate query parameter construction.
+         * Builds the Deepgram v1 Live Streaming WebSocket URL configured for Nova-3
+         * with linear16 16kHz mono PCM, live interim words, Smart Format, punctuation, and endpointing.
+         * Never embeds the API key in the URL (sent via Authorization: Token header).
          */
-        fun buildStreamingUrl(config: AssemblyAiConfig): String {
-            val speechModel = config.speechModel.trim().ifBlank { AiCatalog.DEFAULT_SPEECH_MODEL }
-            val languageCode = config.languageCode.trim().lowercase(Locale.US).ifBlank { "hi" }
-            val prompt = config.prompt.trim()
-
-            val params = mutableListOf(
+        fun buildStreamingUrl(config: DeepgramConfig): String {
+            val language = AiCatalog.normalizeDeepgramLanguage(config.languageCode)
+            val params = listOf(
+                "model" to AiCatalog.DEEPGRAM_MODEL,
+                "language" to language,
+                "encoding" to "linear16",
                 "sample_rate" to SAMPLE_RATE_HZ.toString(),
-                "speech_model" to speechModel,
-                "mode" to "balanced"
+                "channels" to "1",
+                "interim_results" to "true",
+                "smart_format" to "true",
+                "punctuate" to "true",
+                "endpointing" to "300"
             )
-
-            if (languageCode == "auto") {
-                params.add("language_detection" to "true")
-            } else {
-                params.add("language_code" to languageCode)
-            }
-
-            if (prompt.isNotBlank()) {
-                params.add("prompt" to prompt)
-            }
-
             val query = params.joinToString("&") { (k, v) ->
                 "${encodeQueryParam(k)}=${encodeQueryParam(v)}"
             }
-            return "${AiCatalog.ASSEMBLY_AI_WS_BASE}?$query"
+            return "${AiCatalog.DEEPGRAM_WS_BASE}?$query"
+        }
+
+        /**
+         * Parses a Deepgram WebSocket JSON message of type "Results" into a DeepgramTranscriptEvent.
+         */
+        fun parseResultsMessage(rawJson: String): DeepgramTranscriptEvent? {
+            val obj = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
+            if (obj.optString("type", "") != "Results") return null
+
+            val channel = obj.optJSONObject("channel") ?: return null
+            val alternatives = channel.optJSONArray("alternatives") ?: return null
+            val firstAlt = alternatives.optJSONObject(0) ?: return null
+            val transcript = firstAlt.optString("transcript", "").trim()
+            val isFinal = obj.optBoolean("is_final", false)
+            val speechFinal = obj.optBoolean("speech_final", false)
+
+            return DeepgramTranscriptEvent(
+                transcript = transcript,
+                isFinal = isFinal,
+                speechFinal = speechFinal
+            )
+        }
+
+        internal fun parseServerError(rawJson: String): String? {
+            val obj = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
+            val type = obj.optString("type", "")
+            if (type.equals("Error", ignoreCase = true)) {
+                return obj.optString("description", obj.optString("message", "Deepgram streaming error."))
+                    .ifBlank { "Deepgram streaming error." }
+            }
+            val errMsg = obj.optString("err_msg", "").trim()
+            if (errMsg.isNotBlank()) return errMsg
+            return null
         }
 
         private fun encodeQueryParam(value: String): String {
