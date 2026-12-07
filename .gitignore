@@ -1,7 +1,19 @@
+# Gradle & Build outputs
 *.iml
-.gradle
-.kotlin
-/local.properties
+.gradle/
+.kotlin/
+/build/
+app/build/
+.build-outputs/
+output_apks/
+RELEASE_BODY.md
+*.apk
+*.aab
+/captures/
+.externalNativeBuild/
+.cxx/
+
+# IDE & OS files
 /.idea/caches
 /.idea/libraries
 /.idea/modules.xml
@@ -9,15 +21,21 @@
 /.idea/navEditor.xml
 /.idea/assetWizardSettings.xml
 .DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
-local.properties
-.env
-debug.keystore
-.aistudio/
-.build-outputs/
-.template/
-/icon-preview.html
+Thumbs.db
 
+# Local machine config, secrets & keystores (keep .env.example & debug.keystore.base64)
+local.properties
+/local.properties
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+debug.keystore
+app/google-services.json
+
+# AI Studio temporary session files & uploaded chat screenshots (do NOT push to public repo)
+.aistudio/
+.template/
+public/
+/icon-preview.html

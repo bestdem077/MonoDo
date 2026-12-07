@@ -7,6 +7,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,9 +23,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddTask
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -52,10 +57,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.NoteEntity
+import com.example.data.model.NoteLinkValidator
 import com.example.ui.components.CompactFormTextField
 import com.example.ui.components.NoteEditorSheet
 import com.example.ui.components.SwissEmptyArtType
 import com.example.ui.components.SwissEmptyStateArt
+import com.example.ui.components.openValidatedNoteLink
 import com.example.ui.theme.CategoryTheme
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.MonoDoThemeTokens
@@ -113,7 +120,7 @@ fun MonoDoNotesScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Note Category Filter Row
+            // Calm Swiss Monochrome Category Filter Row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -127,18 +134,18 @@ fun MonoDoNotesScreen(
 
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(if (isSelected) colors.primaryInk else style.backgroundColor)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(if (isSelected) colors.primaryInk else colors.surface)
                             .border(
                                 1.dp,
-                                if (isSelected) colors.primaryInk else style.borderColor,
-                                RoundedCornerShape(16.dp)
+                                if (isSelected) colors.primaryInk else colors.border,
+                                RoundedCornerShape(18.dp)
                             )
                             .clickable {
                                 HapticFeedbackHelper.performSelectionHaptic(view, haptic)
                                 viewModel.setNoteSelectedCategory(cat)
                             }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
                             .testTag("notes_filter_${cat.lowercase()}")
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -154,8 +161,8 @@ fun MonoDoNotesScreen(
                             Text(
                                 text = cat,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (isSelected) colors.canvas else style.textColor,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
+                                color = if (isSelected) colors.canvas else colors.primaryInk,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                             )
                         }
                     }
@@ -259,7 +266,7 @@ fun MonoDoNotesScreen(
                         selectedNoteForEdit = null
                     }
                 },
-                onSaveNote = { title, content, category, isPinned ->
+                onSaveNote = { title, content, category, isPinned, links ->
                     val existing = selectedNoteForEdit
                     if (existing != null) {
                         viewModel.updateNote(
@@ -267,7 +274,8 @@ fun MonoDoNotesScreen(
                                 title = title.trim(),
                                 content = content.trim(),
                                 category = category,
-                                isPinned = isPinned
+                                isPinned = isPinned,
+                                links = links
                             )
                         )
                     } else {
@@ -275,7 +283,8 @@ fun MonoDoNotesScreen(
                             title = title,
                             content = content,
                             category = category,
-                            isPinned = isPinned
+                            isPinned = isPinned,
+                            links = links
                         )
                     }
                 },
@@ -286,6 +295,7 @@ fun MonoDoNotesScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NoteCardItem(
     note: NoteEntity,
@@ -295,6 +305,7 @@ private fun NoteCardItem(
     onClick: () -> Unit
 ) {
     val colors = MonoDoThemeTokens.colors
+    val context = LocalContext.current
     val view = LocalView.current
     val haptic = LocalHapticFeedback.current
     val sdf = remember { SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()) }
@@ -390,6 +401,60 @@ private fun NoteCardItem(
                 )
             }
 
+            if (note.links.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    note.links.take(3).forEach { link ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(colors.canvas)
+                                .border(1.dp, colors.border, RoundedCornerShape(8.dp))
+                                .clickable {
+                                    openValidatedNoteLink(context, link.url)
+                                }
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Link,
+                                contentDescription = "Open link",
+                                tint = colors.accent,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = NoteLinkValidator.displayLabel(link),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.primaryInk,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontSize = 11.sp
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = null,
+                                tint = colors.secondaryInk,
+                                modifier = Modifier.size(11.dp)
+                            )
+                        }
+                    }
+                    if (note.links.size > 3) {
+                        Text(
+                            text = "+${note.links.size - 3} more",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.secondaryInk,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(10.dp))
 
             Row(
@@ -397,20 +462,30 @@ private fun NoteCardItem(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(catStyle.backgroundColor)
-                        .border(1.dp, catStyle.borderColor, RoundedCornerShape(6.dp))
-                        .padding(horizontal = 7.dp, vertical = 2.dp)
-                ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(catStyle.accentColor)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = note.category.ifBlank { "General" },
                         style = MaterialTheme.typography.labelSmall,
-                        color = catStyle.textColor,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp
+                        color = colors.secondaryInk,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.sp
                     )
+                    if (note.links.isNotEmpty()) {
+                        Text(
+                            text = " · ${note.links.size} ${if (note.links.size == 1) "link" else "links"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.accent,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 11.sp
+                        )
+                    }
                 }
 
                 Text(

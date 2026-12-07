@@ -104,7 +104,7 @@ class MonoDoWidgetProvider : AppWidgetProvider() {
         suspend fun completeTaskInDb(context: Context, taskId: Long) {
             val db = AppDatabase.getDatabase(context)
             val task = db.taskDao().getTaskById(taskId)
-            if (task != null && !task.isCompleted) {
+            if (task != null && !task.isCompleted && task.deletedAt == null) {
                 db.taskDao().updateTask(
                     task.copy(
                         isCompleted = true,

@@ -12,5 +12,6 @@ data class NoteEntity(
     val category: String = "General",
     val isPinned: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val links: List<NoteLink> = emptyList()
 )

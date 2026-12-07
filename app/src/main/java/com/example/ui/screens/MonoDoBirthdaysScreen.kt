@@ -104,6 +104,7 @@ fun MonoDoBirthdaysScreen(
     val scope = rememberCoroutineScope()
 
     val birthdays by viewModel.allBirthdays.collectAsState()
+    val defaultBirthdayWishTemplate by viewModel.defaultBirthdayWishTemplate.collectAsState()
     var selectedFilter by remember { mutableStateOf("All") }
     var searchQuery by remember { mutableStateOf("") }
     var groupByMonth by remember { mutableStateOf(false) }
@@ -343,7 +344,13 @@ fun MonoDoBirthdaysScreen(
                             ) {
                                 Text(
                                     text = buildString {
-                                        append(BirthdayDateCalculator.formatReminderLeadLabel(bday.hoursBeforeMidnight))
+                                        append(
+                                            BirthdayDateCalculator.formatReminderLeadLabel(
+                                                bday.hoursBeforeMidnight,
+                                                bday.eveReminderHour,
+                                                bday.eveReminderMinute
+                                            )
+                                        )
                                         if (bday.notifyAtMidnight) append(" + 12 AM")
                                     },
                                     style = MaterialTheme.typography.labelSmall,
@@ -713,7 +720,7 @@ fun MonoDoBirthdaysScreen(
                         editingBirthday = null
                     }
                 },
-                onSave = { name, month, day, birthYear, relationship, note, hoursBeforeMidnight, notifyAtMidnight ->
+                onSave = { name, month, day, birthYear, relationship, note, hoursBeforeMidnight, notifyAtMidnight, customWishMessage, eveReminderHour, eveReminderMinute ->
                     val existing = editingBirthday
                     if (existing != null) {
                         viewModel.updateBirthday(
@@ -725,7 +732,10 @@ fun MonoDoBirthdaysScreen(
                             relationship = relationship,
                             note = note,
                             hoursBeforeMidnight = hoursBeforeMidnight,
-                            notifyAtMidnight = notifyAtMidnight
+                            notifyAtMidnight = notifyAtMidnight,
+                            customWishMessage = customWishMessage,
+                            eveReminderHour = eveReminderHour,
+                            eveReminderMinute = eveReminderMinute
                         )
                     } else {
                         viewModel.addBirthday(
@@ -736,7 +746,10 @@ fun MonoDoBirthdaysScreen(
                             relationship = relationship,
                             note = note,
                             hoursBeforeMidnight = hoursBeforeMidnight,
-                            notifyAtMidnight = notifyAtMidnight
+                            notifyAtMidnight = notifyAtMidnight,
+                            customWishMessage = customWishMessage,
+                            eveReminderHour = eveReminderHour,
+                            eveReminderMinute = eveReminderMinute
                         )
                     }
                 }
@@ -784,6 +797,111 @@ fun MonoDoBirthdaysScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.secondaryInk
                     )
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // User's Resolved Personal / Default Wish Card
+                    val resolvedPrimaryWish = remember(target, defaultBirthdayWishTemplate, turningAge) {
+                        BirthdayWishTemplates.resolveWishFor(
+                            birthday = target,
+                            globalDefaultTemplate = defaultBirthdayWishTemplate,
+                            turningAge = turningAge
+                        )
+                    }
+                    val hasPersonalWish = target.customWishMessage.isNotBlank()
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colors.accentSoft)
+                            .border(1.dp, colors.accentBorder, RoundedCornerShape(14.dp))
+                            .padding(14.dp)
+                            .testTag("resolved_custom_wish_card")
+                    ) {
+                        Text(
+                            text = if (hasPersonalWish) "YOUR PERSONAL WISH FOR ${target.name.uppercase()}" else "YOUR DEFAULT WISH (SETTINGS)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.accent,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp,
+                            fontSize = 10.sp
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = resolvedPrimaryWish,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.primaryInk,
+                            lineHeight = 20.sp
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(colors.surface)
+                                    .border(1.dp, colors.border, RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        HapticFeedbackHelper.performSelectionHaptic(view, haptic)
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        clipboard.setPrimaryClip(ClipData.newPlainText("Birthday Wish", resolvedPrimaryWish))
+                                        Toast.makeText(context, "Wish copied!", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .padding(vertical = 8.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ContentCopy,
+                                    contentDescription = "Copy Saved Wish",
+                                    tint = colors.primaryInk,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Copy",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.primaryInk,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(colors.accent)
+                                    .clickable {
+                                        HapticFeedbackHelper.performSelectionHaptic(view, haptic)
+                                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_TEXT, resolvedPrimaryWish)
+                                        }
+                                        context.startActivity(Intent.createChooser(sendIntent, "Share Birthday Wish"))
+                                    }
+                                    .padding(vertical = 8.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Share,
+                                    contentDescription = "Share Saved Wish",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Share",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(14.dp))
 
@@ -1025,8 +1143,15 @@ private fun BirthdayItemCard(
             Text(
                 text = buildString {
                     append("Alert: ")
-                    append(BirthdayDateCalculator.formatReminderLeadLabel(birthday.hoursBeforeMidnight))
+                    append(
+                        BirthdayDateCalculator.formatReminderLeadLabel(
+                            birthday.hoursBeforeMidnight,
+                            birthday.eveReminderHour,
+                            birthday.eveReminderMinute
+                        )
+                    )
                     if (birthday.notifyAtMidnight) append(" + 12 AM")
+                    if (birthday.customWishMessage.isNotBlank()) append(" · Custom wish")
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.accent,

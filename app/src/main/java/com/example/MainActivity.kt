@@ -1,12 +1,10 @@
 package com.example
 
-import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,7 +16,6 @@ import com.example.data.user.UserProfileManager
 import com.example.ui.components.AppLockOverlay
 import com.example.ui.screens.MonoDoHomeScreen
 import com.example.ui.theme.MonoDoTheme
-import com.example.ui.util.AppLockHelper
 import com.example.ui.viewmodel.TaskViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -33,28 +30,14 @@ class MainActivity : ComponentActivity() {
     private val openCreateTaskRequest = mutableStateOf(false)
     private val openBirthdaysRequest = mutableStateOf(false)
     private val isAppLocked = mutableStateOf(false)
-    private val lockErrorMessage = mutableStateOf<String?>(null)
-    private var isLaunchingSystemCredential = false
     private var hasLeftForeground = false
-
-    private val fallbackCredentialLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        isLaunchingSystemCredential = false
-        if (result.resultCode == Activity.RESULT_OK) {
-            isAppLocked.value = false
-            lockErrorMessage.value = null
-        } else {
-            lockErrorMessage.value = "Authentication canceled. Tap Unlock to try again."
-        }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
         val profileManager = UserProfileManager(applicationContext)
-        if (profileManager.isAppLockEnabled() && AppLockHelper.isDeviceSecure(this)) {
+        if (profileManager.isAppLockEnabled() && profileManager.hasCustomPin()) {
             isAppLocked.value = true
         }
 
@@ -76,13 +59,19 @@ class MainActivity : ComponentActivity() {
             val themeMode by taskViewModel.themeMode.collectAsState()
             val userProfile by taskViewModel.userProfile.collectAsState()
             val appLockEnabled by taskViewModel.isAppLockEnabled.collectAsState()
+            val hasCustomPin by taskViewModel.hasCustomPin.collectAsState()
 
             MonoDoTheme(themeMode = themeMode) {
-                if (isAppLocked.value && appLockEnabled && userProfile.isOnboarded) {
+                if (isAppLocked.value && appLockEnabled && hasCustomPin && userProfile.isOnboarded) {
                     AppLockOverlay(
                         workspaceTitle = userProfile.workspaceTitle,
-                        errorMessage = lockErrorMessage.value,
-                        onUnlockClick = { triggerAppUnlock() }
+                        recoveryQuestion = profileManager.getRecoveryQuestion(),
+                        hasSavedDob = userProfile.birthDate.isNotBlank() || userProfile.birthTimestamp > 0L,
+                        initialLockoutUntilMillis = profileManager.getPinLockoutUntilMillis(),
+                        onVerifyPin = { pin -> taskViewModel.verifyCustomPinWithLockout(pin) },
+                        onVerifyRecovery = { answer, dob -> taskViewModel.verifyPinRecovery(answer, dob) },
+                        onResetPinAfterRecovery = { newPin -> taskViewModel.resetPinAfterRecovery(newPin) },
+                        onUnlocked = { isAppLocked.value = false }
                     )
                 } else {
                     MonoDoHomeScreen(
@@ -97,39 +86,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun triggerAppUnlock() {
-        lockErrorMessage.value = null
-        AppLockHelper.authenticate(
-            activity = this,
-            title = "Unlock MonoDo",
-            subtitle = "Use your fingerprint or screen PIN to access your workspace",
-            onSuccess = {
-                isAppLocked.value = false
-                lockErrorMessage.value = null
-            },
-            onError = { msg ->
-                lockErrorMessage.value = msg
-            },
-            onFallbackCredentialIntent = { intent ->
-                isLaunchingSystemCredential = true
-                fallbackCredentialLauncher.launch(intent)
-            }
-        )
-    }
-
     override fun onStop() {
         super.onStop()
-        if (!isLaunchingSystemCredential && !isChangingConfigurations) {
+        if (!isChangingConfigurations) {
             hasLeftForeground = true
         }
     }
 
     override fun onStart() {
         super.onStart()
-        if (hasLeftForeground && !isLaunchingSystemCredential) {
+        if (hasLeftForeground) {
             hasLeftForeground = false
             val profileManager = UserProfileManager(applicationContext)
-            if (profileManager.isAppLockEnabled() && AppLockHelper.isDeviceSecure(this)) {
+            if (profileManager.isAppLockEnabled() && profileManager.hasCustomPin()) {
                 isAppLocked.value = true
             }
         }

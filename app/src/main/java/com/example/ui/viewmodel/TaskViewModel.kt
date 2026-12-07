@@ -3,6 +3,16 @@ package com.example.ui.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.ai.AiAssistantSettings
+import com.example.data.ai.AiConfigManager
+import com.example.data.ai.AiModelOption
+import com.example.data.ai.AiProviderClient
+import com.example.data.ai.AiProviderType
+import com.example.data.ai.AiTaskDraft
+import com.example.data.ai.AiTaskGenerationState
+import com.example.data.ai.AssemblyAiStreamingClient
+import com.example.data.ai.ProviderCredentialConfig
+import com.example.data.ai.VoiceDictationState
 import com.example.data.db.AppDatabase
 import com.example.data.model.BirthdayEntity
 import com.example.data.model.CustomCategoryEntity
@@ -10,12 +20,16 @@ import com.example.data.model.FocusSessionEntity
 import com.example.data.model.HabitEntity
 import com.example.data.model.HabitLogEntity
 import com.example.data.model.NoteEntity
+import com.example.data.model.NoteLink
+import com.example.data.model.NoteLinkValidator
 import com.example.data.model.RoutineTemplateEntity
 import com.example.data.model.SubTask
 import com.example.data.model.TaskEntity
 import com.example.data.model.TaskPriority
 import com.example.data.model.TaskRecurrence
 import com.example.data.model.TaskSortOrder
+import com.example.data.model.TaskTrashRetention
+import com.example.data.model.WorkStreamEntity
 import com.example.data.reminder.NotificationHelper
 import com.example.data.reminder.ReminderScheduler
 import com.example.data.update.AppUpdateManager
@@ -40,6 +54,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -62,10 +77,20 @@ data class PomodoroUiState(
     val isBreak: Boolean = false,
     val focusMinutes: Int = 25,
     val breakMinutes: Int = 5,
-    val secondsRemaining: Int = 25 * 60
+    val secondsRemaining: Int = 25 * 60,
+    val activeWorkId: Long? = null,
+    val activeWorkName: String = "",
+    val lastCompletedBlockMinutes: Int? = null,
+    val lastCompletedWorkName: String? = null
 ) {
     val totalSeconds: Int
-        get() = (if (isBreak) breakMinutes else focusMinutes) * 60
+        get() = (if (isBreak) breakMinutes else focusMinutes).coerceAtLeast(1) * 60
+
+    val elapsedSeconds: Int
+        get() = (totalSeconds - secondsRemaining).coerceIn(0, totalSeconds)
+
+    val elapsedProgress: Float
+        get() = if (totalSeconds > 0) (elapsedSeconds.toFloat() / totalSeconds.toFloat()).coerceIn(0f, 1f) else 0f
 }
 
 class TaskViewModel(application: Application) : AndroidViewModel(application) {
@@ -77,10 +102,22 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     private val focusSessionDao = database.focusSessionDao()
     private val birthdayDao = database.birthdayDao()
     private val routineTemplateDao = database.routineTemplateDao()
+    private val workStreamDao = database.workStreamDao()
     private val userProfileManager = UserProfileManager(application)
+    private val aiConfigManager = AiConfigManager(application)
+    private val aiProviderClient = AiProviderClient()
+    private val assemblyAiClient = AssemblyAiStreamingClient()
 
     // Raw streams from DB
     val allTasks: StateFlow<List<TaskEntity>> = taskDao.getAllTasks()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // Recently Deleted Tasks kept for 7 days (visible in Settings → Recently Deleted Tasks)
+    val recentlyDeletedTasks: StateFlow<List<TaskEntity>> = taskDao.getDeletedTasks()
+        .map { deleted ->
+            val now = System.currentTimeMillis()
+            deleted.filter { TaskTrashRetention.isWithinRetention(it.deletedAt, now) }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val allNotes: StateFlow<List<NoteEntity>> = noteDao.getAllNotes()
@@ -94,6 +131,9 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val focusSessions: StateFlow<List<FocusSessionEntity>> = focusSessionDao.getAllSessions()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allWorkStreams: StateFlow<List<WorkStreamEntity>> = workStreamDao.getAllWorkStreams()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val customCategoriesFromDb: StateFlow<List<CustomCategoryEntity>> = customCategoryDao.getAllCategories()
@@ -111,6 +151,12 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isAppLockEnabled = MutableStateFlow(userProfileManager.isAppLockEnabled())
     val isAppLockEnabled: StateFlow<Boolean> = _isAppLockEnabled.asStateFlow()
+
+    private val _hasCustomPin = MutableStateFlow(userProfileManager.hasCustomPin())
+    val hasCustomPin: StateFlow<Boolean> = _hasCustomPin.asStateFlow()
+
+    private val _defaultBirthdayWishTemplate = MutableStateFlow(userProfileManager.getDefaultBirthdayWishTemplate())
+    val defaultBirthdayWishTemplate: StateFlow<String> = _defaultBirthdayWishTemplate.asStateFlow()
 
     private val _isPinnedTodayEnabled = MutableStateFlow(userProfileManager.isPinnedTodayNotificationEnabled())
     val isPinnedTodayEnabled: StateFlow<Boolean> = _isPinnedTodayEnabled.asStateFlow()
@@ -172,6 +218,31 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
 
     private var updateDownloadJob: Job? = null
 
+    // BYOK AI Assistant & AssemblyAI Realtime Voice State
+    private val _aiSettings = MutableStateFlow(aiConfigManager.loadSettings())
+    val aiSettings: StateFlow<AiAssistantSettings> = _aiSettings.asStateFlow()
+
+    private val _fetchedModelsByProvider = MutableStateFlow<Map<AiProviderType, List<AiModelOption>>>(emptyMap())
+    val fetchedModelsByProvider: StateFlow<Map<AiProviderType, List<AiModelOption>>> = _fetchedModelsByProvider.asStateFlow()
+
+    private val _isFetchingModels = MutableStateFlow(false)
+    val isFetchingModels: StateFlow<Boolean> = _isFetchingModels.asStateFlow()
+
+    private val _aiConnectionStatus = MutableStateFlow<Pair<Boolean, String>?>(null)
+    val aiConnectionStatus: StateFlow<Pair<Boolean, String>?> = _aiConnectionStatus.asStateFlow()
+
+    private val _aiGenerationState = MutableStateFlow<AiTaskGenerationState>(AiTaskGenerationState.Idle)
+    val aiGenerationState: StateFlow<AiTaskGenerationState> = _aiGenerationState.asStateFlow()
+
+    private val _voiceDictationState = MutableStateFlow<VoiceDictationState>(VoiceDictationState.Idle)
+    val voiceDictationState: StateFlow<VoiceDictationState> = _voiceDictationState.asStateFlow()
+
+    private val _aiPromptText = MutableStateFlow("")
+    val aiPromptText: StateFlow<String> = _aiPromptText.asStateFlow()
+
+    private var aiGenerateJob: Job? = null
+    private var voiceTimerJob: Job? = null
+
     init {
         viewModelScope.launch {
             customCategoriesFromDb.collect { list ->
@@ -193,7 +264,47 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        // Keep active Work Stream name/selection synchronized with DB changes
+        viewModelScope.launch {
+            allWorkStreams.collect { streams ->
+                val current = _pomodoroState.value
+                if (streams.isEmpty()) {
+                    if (!current.isRunning && current.activeWorkId != null) {
+                        _pomodoroState.update { it.copy(activeWorkId = null, activeWorkName = "") }
+                    }
+                } else {
+                    val matched = current.activeWorkId?.let { id -> streams.firstOrNull { it.id == id } }
+                    if (matched != null) {
+                        if (matched.name != current.activeWorkName) {
+                            _pomodoroState.update { it.copy(activeWorkName = matched.name) }
+                        }
+                    } else if (!current.isRunning && current.elapsedSeconds == 0) {
+                        val first = streams.first()
+                        val mins = first.defaultBlockMinutes.coerceIn(1, 180)
+                        _pomodoroState.update {
+                            it.copy(
+                                activeWorkId = first.id,
+                                activeWorkName = first.name,
+                                focusMinutes = mins,
+                                secondsRemaining = if (it.isBreak) it.secondsRemaining else mins * 60
+                            )
+                        }
+                        userProfileManager.savePomodoroState(
+                            isRunning = false,
+                            isBreak = current.isBreak,
+                            focusMinutes = mins,
+                            breakMinutes = current.breakMinutes,
+                            endTimeMillis = 0L,
+                            remainingSeconds = if (current.isBreak) current.secondsRemaining else mins * 60,
+                            activeWorkId = first.id,
+                            activeWorkName = first.name
+                        )
+                    }
+                }
+            }
+        }
         syncPomodoroFromPersistence()
+        purgeExpiredDeletedTasks()
         // Silent, offline-safe GitHub release check (throttled to once every 6 hours)
         checkForAppUpdates(userInitiated = false)
     }
@@ -272,7 +383,11 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                     note.category.equals(category, ignoreCase = true)
             val matchesQuery = query.isBlank() ||
                     note.title.contains(query, ignoreCase = true) ||
-                    note.content.contains(query, ignoreCase = true)
+                    note.content.contains(query, ignoreCase = true) ||
+                    note.links.any {
+                        it.label.contains(query, ignoreCase = true) ||
+                            it.url.contains(query, ignoreCase = true)
+                    }
             matchesCat && matchesQuery
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -287,7 +402,99 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         userProfileManager.setAppLockEnabled(enabled)
         _isAppLockEnabled.value = enabled
         _snackbarEvents.tryEmit(
-            SnackbarEvent(if (enabled) "App Lock enabled (Fingerprint / PIN)" else "App Lock disabled")
+            SnackbarEvent(if (enabled) "MonoDo PIN Lock enabled" else "MonoDo PIN Lock disabled")
+        )
+    }
+
+    fun setupCustomPin(
+        pin: String,
+        question: String,
+        answer: String,
+        dobText: String = "",
+        dobTimestamp: Long = 0L
+    ): Boolean {
+        val saved = userProfileManager.saveCustomPin(pin, question, answer)
+        if (saved) {
+            if (dobText.isNotBlank() || dobTimestamp > 0L) {
+                val p = userProfileManager.getProfile()
+                userProfileManager.saveProfile(
+                    userName = p.userName,
+                    workspaceTitle = p.workspaceTitle,
+                    userPurpose = p.userPurpose,
+                    birthDate = dobText.ifBlank { p.birthDate },
+                    birthTimestamp = if (dobTimestamp > 0L) dobTimestamp else p.birthTimestamp,
+                    reminderHour = p.reminderHour,
+                    reminderMinute = p.reminderMinute
+                )
+                refreshProfile()
+            }
+            _hasCustomPin.value = true
+            _isAppLockEnabled.value = true
+            _snackbarEvents.tryEmit(SnackbarEvent("MonoDo 4-digit PIN lock enabled"))
+        }
+        return saved
+    }
+
+    fun changeCustomPin(newPin: String): Boolean {
+        val updated = userProfileManager.updatePinOnly(newPin)
+        if (updated) {
+            _hasCustomPin.value = true
+            _isAppLockEnabled.value = true
+            _snackbarEvents.tryEmit(SnackbarEvent("MonoDo 4-digit PIN updated"))
+        }
+        return updated
+    }
+
+    fun verifyCustomPin(pin: String): Boolean = userProfileManager.verifyCustomPin(pin)
+
+    fun verifyCustomPinWithLockout(pin: String): Pair<Boolean, Long> {
+        val now = System.currentTimeMillis()
+        val existingLockout = userProfileManager.getPinLockoutUntilMillis()
+        if (existingLockout > now) {
+            return false to existingLockout
+        }
+        return if (userProfileManager.verifyCustomPin(pin)) {
+            userProfileManager.resetFailedPinAttempts()
+            true to 0L
+        } else {
+            val newLockout = userProfileManager.recordFailedPinAttempt(now)
+            false to newLockout
+        }
+    }
+
+    fun disableCustomPinWithVerification(currentPin: String): Boolean {
+        if (!userProfileManager.verifyCustomPin(currentPin)) return false
+        userProfileManager.clearCustomPin()
+        _hasCustomPin.value = false
+        _isAppLockEnabled.value = false
+        _snackbarEvents.tryEmit(SnackbarEvent("MonoDo PIN Lock disabled"))
+        return true
+    }
+
+    fun verifyPinRecovery(answer: String, dobInput: String): Boolean {
+        return userProfileManager.verifyRecovery(answer, dobInput)
+    }
+
+    fun resetPinAfterRecovery(newPin: String): Boolean {
+        val ok = userProfileManager.updatePinOnly(newPin)
+        if (ok) {
+            _hasCustomPin.value = true
+            _isAppLockEnabled.value = true
+            _snackbarEvents.tryEmit(SnackbarEvent("PIN reset successfully"))
+        }
+        return ok
+    }
+
+    fun setDefaultBirthdayWishTemplate(template: String) {
+        userProfileManager.setDefaultBirthdayWishTemplate(template)
+        _defaultBirthdayWishTemplate.value = userProfileManager.getDefaultBirthdayWishTemplate()
+        _snackbarEvents.tryEmit(SnackbarEvent("Default birthday wish saved"))
+    }
+
+    fun scheduleTestBackgroundAlert() {
+        ReminderScheduler.scheduleTestBackgroundAlert(getApplication(), delaySeconds = 10)
+        _snackbarEvents.tryEmit(
+            SnackbarEvent("Test alert armed for 10s — close MonoDo now to verify background delivery")
         )
     }
 
@@ -382,7 +589,10 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         relationship: String,
         note: String,
         hoursBeforeMidnight: Int = 3,
-        notifyAtMidnight: Boolean = true
+        notifyAtMidnight: Boolean = true,
+        customWishMessage: String = "",
+        eveReminderHour: Int? = null,
+        eveReminderMinute: Int? = null
     ) {
         val cleanName = name.trim()
         if (cleanName.isBlank()) return
@@ -396,7 +606,10 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 note = note.trim(),
                 hoursBeforeMidnight = hoursBeforeMidnight.coerceIn(1, 48),
                 notifyAtMidnight = notifyAtMidnight,
-                createdAt = System.currentTimeMillis()
+                createdAt = System.currentTimeMillis(),
+                customWishMessage = customWishMessage.trim(),
+                eveReminderHour = eveReminderHour?.coerceIn(0, 23),
+                eveReminderMinute = eveReminderMinute?.coerceIn(0, 59)
             )
             val newId = birthdayDao.insertBirthday(entity)
             ReminderScheduler.scheduleBirthdayReminders(getApplication(), entity.copy(id = newId))
@@ -413,7 +626,10 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         relationship: String,
         note: String,
         hoursBeforeMidnight: Int,
-        notifyAtMidnight: Boolean
+        notifyAtMidnight: Boolean,
+        customWishMessage: String = existing.customWishMessage,
+        eveReminderHour: Int? = existing.eveReminderHour,
+        eveReminderMinute: Int? = existing.eveReminderMinute
     ) {
         val cleanName = name.trim()
         if (cleanName.isBlank()) return
@@ -426,11 +642,34 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 relationship = relationship.trim().ifBlank { "Friends" },
                 note = note.trim(),
                 hoursBeforeMidnight = hoursBeforeMidnight.coerceIn(1, 48),
-                notifyAtMidnight = notifyAtMidnight
+                notifyAtMidnight = notifyAtMidnight,
+                customWishMessage = customWishMessage.trim(),
+                eveReminderHour = eveReminderHour?.coerceIn(0, 23),
+                eveReminderMinute = eveReminderMinute?.coerceIn(0, 59)
             )
             birthdayDao.updateBirthday(updated)
             ReminderScheduler.scheduleBirthdayReminders(getApplication(), updated)
             _snackbarEvents.tryEmit(SnackbarEvent("Updated birthday reminder for $cleanName"))
+        }
+    }
+
+    fun updateBirthdayWishAndSchedule(
+        existing: BirthdayEntity,
+        customWishMessage: String,
+        eveReminderHour: Int?,
+        eveReminderMinute: Int?,
+        notifyAtMidnight: Boolean
+    ) {
+        viewModelScope.launch {
+            val updated = existing.copy(
+                customWishMessage = customWishMessage.trim(),
+                eveReminderHour = eveReminderHour?.coerceIn(0, 23),
+                eveReminderMinute = eveReminderMinute?.coerceIn(0, 59),
+                notifyAtMidnight = notifyAtMidnight
+            )
+            birthdayDao.updateBirthday(updated)
+            ReminderScheduler.scheduleBirthdayReminders(getApplication(), updated)
+            _snackbarEvents.tryEmit(SnackbarEvent("Saved wish & alert time for ${existing.name}"))
         }
     }
 
@@ -508,7 +747,363 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         _noteSelectedCategory.value = category
     }
 
-    // ==================== PERSISTENT POMODORO CONTROLLER (BACKGROUND-RELIABLE) ====================
+    // ==================== WORK STREAM CRUD & INTERVAL-CAPPED STOPWATCH ====================
+
+    fun addWorkStream(name: String, colorHex: String, defaultBlockMinutes: Int = 25) {
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) return
+        val safeMins = defaultBlockMinutes.coerceIn(1, 180)
+        viewModelScope.launch {
+            val newId = workStreamDao.insertWorkStream(
+                WorkStreamEntity(
+                    name = cleanName,
+                    colorHex = colorHex,
+                    defaultBlockMinutes = safeMins
+                )
+            )
+            val current = _pomodoroState.value
+            // Auto-select newly created work stream when timer is idle
+            if (!current.isRunning && current.elapsedSeconds == 0) {
+                userProfileManager.savePomodoroState(
+                    isRunning = false,
+                    isBreak = false,
+                    focusMinutes = safeMins,
+                    breakMinutes = current.breakMinutes,
+                    endTimeMillis = 0L,
+                    remainingSeconds = safeMins * 60,
+                    activeWorkId = newId,
+                    activeWorkName = cleanName
+                )
+                _pomodoroState.update {
+                    it.copy(
+                        isRunning = false,
+                        isBreak = false,
+                        focusMinutes = safeMins,
+                        secondsRemaining = safeMins * 60,
+                        activeWorkId = newId,
+                        activeWorkName = cleanName,
+                        lastCompletedBlockMinutes = null,
+                        lastCompletedWorkName = null
+                    )
+                }
+            }
+            _snackbarEvents.tryEmit(SnackbarEvent("Work stream \"$cleanName\" added"))
+        }
+    }
+
+    fun updateWorkStream(workStream: WorkStreamEntity) {
+        val cleanName = workStream.name.trim()
+        if (cleanName.isBlank()) return
+        val updated = workStream.copy(
+            name = cleanName,
+            defaultBlockMinutes = workStream.defaultBlockMinutes.coerceIn(1, 180)
+        )
+        viewModelScope.launch {
+            workStreamDao.updateWorkStream(updated)
+            val current = _pomodoroState.value
+            if (current.activeWorkId == updated.id) {
+                val applyNewDuration = !current.isRunning && !current.isBreak && current.elapsedSeconds == 0
+                val nextFocus = if (applyNewDuration) updated.defaultBlockMinutes else current.focusMinutes
+                val nextRemaining = if (applyNewDuration) nextFocus * 60 else current.secondsRemaining
+                userProfileManager.savePomodoroState(
+                    isRunning = current.isRunning,
+                    isBreak = current.isBreak,
+                    focusMinutes = nextFocus,
+                    breakMinutes = current.breakMinutes,
+                    endTimeMillis = if (current.isRunning) pomodoroEndTimeMillis else 0L,
+                    remainingSeconds = nextRemaining,
+                    activeWorkId = updated.id,
+                    activeWorkName = updated.name
+                )
+                _pomodoroState.update {
+                    it.copy(
+                        activeWorkName = updated.name,
+                        focusMinutes = nextFocus,
+                        secondsRemaining = nextRemaining
+                    )
+                }
+            }
+            _snackbarEvents.tryEmit(SnackbarEvent("Updated \"$cleanName\""))
+        }
+    }
+
+    fun deleteWorkStream(workStream: WorkStreamEntity) {
+        viewModelScope.launch {
+            workStreamDao.deleteWorkStream(workStream)
+            val current = _pomodoroState.value
+            if (current.activeWorkId == workStream.id) {
+                pomodoroJob?.cancel()
+                pomodoroJob = null
+                val app = getApplication<Application>()
+                ReminderScheduler.cancelPomodoroFinishAlarm(app)
+                NotificationHelper.cancelPomodoroOngoingNotification(app)
+                val remainingStreams = allWorkStreams.value.filter { it.id != workStream.id }
+                val fallback = remainingStreams.firstOrNull()
+                val nextMins = fallback?.defaultBlockMinutes?.coerceIn(1, 180) ?: 25
+                userProfileManager.savePomodoroState(
+                    isRunning = false,
+                    isBreak = false,
+                    focusMinutes = nextMins,
+                    breakMinutes = current.breakMinutes,
+                    endTimeMillis = 0L,
+                    remainingSeconds = nextMins * 60,
+                    activeWorkId = fallback?.id ?: -1L,
+                    activeWorkName = fallback?.name ?: ""
+                )
+                _pomodoroState.update {
+                    it.copy(
+                        isRunning = false,
+                        isBreak = false,
+                        focusMinutes = nextMins,
+                        secondsRemaining = nextMins * 60,
+                        activeWorkId = fallback?.id,
+                        activeWorkName = fallback?.name ?: ""
+                    )
+                }
+            }
+            _snackbarEvents.tryEmit(SnackbarEvent("Removed \"${workStream.name}\" (past logs kept)"))
+        }
+    }
+
+    fun selectWorkStream(workStream: WorkStreamEntity, logPartialBeforeSwitch: Boolean = false) {
+        val current = _pomodoroState.value
+        if (current.activeWorkId == workStream.id && !current.isBreak) return
+
+        val app = getApplication<Application>()
+        if (logPartialBeforeSwitch && !current.isBreak) {
+            val elapsedMins = current.elapsedSeconds / 60
+            if (elapsedMins >= 1) {
+                val prevName = current.activeWorkName.ifBlank { "Work Session" }
+                logFocusSession(
+                    durationMinutes = elapsedMins,
+                    taskId = null,
+                    taskTitle = prevName,
+                    workStreamId = current.activeWorkId,
+                    workStreamName = current.activeWorkName
+                )
+                _snackbarEvents.tryEmit(SnackbarEvent("+${elapsedMins}m logged to $prevName"))
+            }
+        }
+
+        pomodoroJob?.cancel()
+        pomodoroJob = null
+        ReminderScheduler.cancelPomodoroFinishAlarm(app)
+        NotificationHelper.cancelPomodoroOngoingNotification(app)
+
+        val nextMins = workStream.defaultBlockMinutes.coerceIn(1, 180)
+        val nextSec = nextMins * 60
+        userProfileManager.savePomodoroState(
+            isRunning = false,
+            isBreak = false,
+            focusMinutes = nextMins,
+            breakMinutes = current.breakMinutes,
+            endTimeMillis = 0L,
+            remainingSeconds = nextSec,
+            sessionCompletedLogged = false,
+            activeWorkId = workStream.id,
+            activeWorkName = workStream.name
+        )
+        _pomodoroState.update {
+            it.copy(
+                isRunning = false,
+                isBreak = false,
+                focusMinutes = nextMins,
+                secondsRemaining = nextSec,
+                activeWorkId = workStream.id,
+                activeWorkName = workStream.name,
+                lastCompletedBlockMinutes = null,
+                lastCompletedWorkName = null
+            )
+        }
+    }
+
+    fun setWorkBlockMinutes(minutes: Int) {
+        val state = _pomodoroState.value
+        if (state.isRunning) return
+        val safeMins = minutes.coerceIn(1, 180)
+        val sec = safeMins * 60
+        userProfileManager.savePomodoroState(
+            isRunning = false,
+            isBreak = false,
+            focusMinutes = safeMins,
+            breakMinutes = state.breakMinutes,
+            endTimeMillis = 0L,
+            remainingSeconds = sec,
+            sessionCompletedLogged = false,
+            activeWorkId = state.activeWorkId ?: -1L,
+            activeWorkName = state.activeWorkName
+        )
+        _pomodoroState.update {
+            it.copy(
+                isRunning = false,
+                isBreak = false,
+                focusMinutes = safeMins,
+                secondsRemaining = sec,
+                lastCompletedBlockMinutes = null,
+                lastCompletedWorkName = null
+            )
+        }
+    }
+
+    /**
+     * Allows user to stop early and log completed whole minutes (>= 1m) to the active Work stream.
+     */
+    fun finishAndLogWorkBlockEarly() {
+        val current = _pomodoroState.value
+        if (current.isBreak) {
+            exitUnloggedBreak()
+            return
+        }
+        val app = getApplication<Application>()
+        val liveRemaining = if (current.isRunning) {
+            ((pomodoroEndTimeMillis - System.currentTimeMillis() + 500L) / 1000L)
+                .toInt()
+                .coerceIn(0, current.totalSeconds)
+        } else {
+            current.secondsRemaining
+        }
+        val elapsedSec = (current.totalSeconds - liveRemaining).coerceAtLeast(0)
+        val loggedMinutes = elapsedSec / 60
+
+        pomodoroJob?.cancel()
+        pomodoroJob = null
+        ReminderScheduler.cancelPomodoroFinishAlarm(app)
+        NotificationHelper.cancelPomodoroOngoingNotification(app)
+
+        val resetSec = current.focusMinutes * 60
+        userProfileManager.savePomodoroState(
+            isRunning = false,
+            isBreak = false,
+            focusMinutes = current.focusMinutes,
+            breakMinutes = current.breakMinutes,
+            endTimeMillis = 0L,
+            remainingSeconds = resetSec,
+            sessionCompletedLogged = true,
+            activeWorkId = current.activeWorkId ?: -1L,
+            activeWorkName = current.activeWorkName
+        )
+
+        if (loggedMinutes >= 1) {
+            val label = current.activeWorkName.ifBlank { "Work Session" }
+            logFocusSession(
+                durationMinutes = loggedMinutes,
+                taskId = null,
+                taskTitle = label,
+                workStreamId = current.activeWorkId,
+                workStreamName = current.activeWorkName
+            )
+            _pomodoroState.update {
+                it.copy(
+                    isRunning = false,
+                    isBreak = false,
+                    secondsRemaining = resetSec,
+                    lastCompletedBlockMinutes = loggedMinutes,
+                    lastCompletedWorkName = label
+                )
+            }
+            _snackbarEvents.tryEmit(SnackbarEvent("+${loggedMinutes}m saved to $label"))
+        } else {
+            _pomodoroState.update {
+                it.copy(
+                    isRunning = false,
+                    isBreak = false,
+                    secondsRemaining = resetSec
+                )
+            }
+            _snackbarEvents.tryEmit(SnackbarEvent("Under 1 minute — timer reset without logging"))
+        }
+    }
+
+    /**
+     * Starts an optional, strictly unlogged rest cue (e.g., 5m break) that NEVER counts toward Work totals.
+     */
+    fun startUnloggedBreak(minutes: Int = 5) {
+        val safeMins = minutes.coerceIn(1, 30)
+        val current = _pomodoroState.value
+        val app = getApplication<Application>()
+        pomodoroJob?.cancel()
+        pomodoroJob = null
+        ReminderScheduler.cancelPomodoroFinishAlarm(app)
+        NotificationHelper.cancelPomodoroOngoingNotification(app)
+
+        val totalSec = safeMins * 60
+        val endTime = System.currentTimeMillis() + totalSec * 1000L
+        pomodoroEndTimeMillis = endTime
+        userProfileManager.savePomodoroState(
+            isRunning = true,
+            isBreak = true,
+            focusMinutes = current.focusMinutes,
+            breakMinutes = safeMins,
+            endTimeMillis = endTime,
+            remainingSeconds = totalSec,
+            sessionCompletedLogged = false,
+            activeWorkId = current.activeWorkId ?: -1L,
+            activeWorkName = current.activeWorkName
+        )
+        ReminderScheduler.schedulePomodoroFinishAlarm(app, endTime, isBreak = true, durationMinutes = safeMins, workName = current.activeWorkName)
+        NotificationHelper.showPomodoroOngoingNotification(app, endTime, isBreak = true, durationMinutes = safeMins, workName = current.activeWorkName)
+        _pomodoroState.update {
+            it.copy(
+                isRunning = true,
+                isBreak = true,
+                breakMinutes = safeMins,
+                secondsRemaining = totalSec,
+                lastCompletedBlockMinutes = null,
+                lastCompletedWorkName = null
+            )
+        }
+        startPomodoroLoop()
+    }
+
+    fun exitUnloggedBreak() {
+        val current = _pomodoroState.value
+        val app = getApplication<Application>()
+        pomodoroJob?.cancel()
+        pomodoroJob = null
+        ReminderScheduler.cancelPomodoroFinishAlarm(app)
+        NotificationHelper.cancelPomodoroOngoingNotification(app)
+        val nextSec = current.focusMinutes * 60
+        userProfileManager.savePomodoroState(
+            isRunning = false,
+            isBreak = false,
+            focusMinutes = current.focusMinutes,
+            breakMinutes = current.breakMinutes,
+            endTimeMillis = 0L,
+            remainingSeconds = nextSec,
+            sessionCompletedLogged = false,
+            activeWorkId = current.activeWorkId ?: -1L,
+            activeWorkName = current.activeWorkName
+        )
+        _pomodoroState.update {
+            it.copy(
+                isRunning = false,
+                isBreak = false,
+                secondsRemaining = nextSec
+            )
+        }
+    }
+
+    fun dismissLastCompletedBanner() {
+        _pomodoroState.update {
+            it.copy(lastCompletedBlockMinutes = null, lastCompletedWorkName = null)
+        }
+    }
+
+    fun deleteFocusSession(session: FocusSessionEntity) {
+        viewModelScope.launch {
+            focusSessionDao.deleteSessionById(session.id)
+            val label = session.workStreamName.ifBlank { session.taskTitle.ifBlank { "Work" } }
+            _snackbarEvents.tryEmit(
+                SnackbarEvent(
+                    message = "Removed ${session.durationMinutes}m from $label",
+                    actionLabel = "Undo",
+                    onAction = {
+                        focusSessionDao.insertSession(session.copy(id = 0))
+                    }
+                )
+            )
+        }
+    }
 
     /**
      * Reconciles UI timer state with SharedPreferences so background alarms,
@@ -517,6 +1112,8 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     fun syncPomodoroFromPersistence() {
         val persisted = userProfileManager.getPersistedPomodoroState()
         val now = System.currentTimeMillis()
+        val persistedWorkId = persisted.activeWorkId.takeIf { it > 0L }
+        val persistedWorkName = persisted.activeWorkName
         if (persisted.isRunning) {
             val remaining = ((persisted.endTimeMillis - now + 500L) / 1000L).toInt()
             if (remaining > 0) {
@@ -526,7 +1123,9 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                     isBreak = persisted.isBreak,
                     focusMinutes = persisted.focusMinutes,
                     breakMinutes = persisted.breakMinutes,
-                    secondsRemaining = remaining
+                    secondsRemaining = remaining,
+                    activeWorkId = persistedWorkId,
+                    activeWorkName = persistedWorkName
                 )
                 startPomodoroLoop()
             } else {
@@ -534,30 +1133,38 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 pomodoroJob?.cancel()
                 pomodoroJob = null
                 NotificationHelper.cancelPomodoroOngoingNotification(getApplication())
+                val workLabel = persistedWorkName.ifBlank { "Work Session" }
                 if (!persisted.isBreak && !persisted.sessionCompletedLogged) {
                     logFocusSession(
                         durationMinutes = persisted.focusMinutes,
                         taskId = null,
-                        taskTitle = "Pomodoro Focus"
+                        taskTitle = workLabel,
+                        workStreamId = persistedWorkId,
+                        workStreamName = persistedWorkName
                     )
                 }
-                val nextIsBreak = !persisted.isBreak
-                val nextSec = (if (nextIsBreak) persisted.breakMinutes else persisted.focusMinutes) * 60
+                val nextSec = persisted.focusMinutes * 60
                 userProfileManager.savePomodoroState(
                     isRunning = false,
-                    isBreak = nextIsBreak,
+                    isBreak = false,
                     focusMinutes = persisted.focusMinutes,
                     breakMinutes = persisted.breakMinutes,
                     endTimeMillis = 0L,
                     remainingSeconds = nextSec,
-                    sessionCompletedLogged = true
+                    sessionCompletedLogged = true,
+                    activeWorkId = persisted.activeWorkId,
+                    activeWorkName = persistedWorkName
                 )
                 _pomodoroState.value = PomodoroUiState(
                     isRunning = false,
-                    isBreak = nextIsBreak,
+                    isBreak = false,
                     focusMinutes = persisted.focusMinutes,
                     breakMinutes = persisted.breakMinutes,
-                    secondsRemaining = nextSec
+                    secondsRemaining = nextSec,
+                    activeWorkId = persistedWorkId,
+                    activeWorkName = persistedWorkName,
+                    lastCompletedBlockMinutes = if (!persisted.isBreak) persisted.focusMinutes else null,
+                    lastCompletedWorkName = if (!persisted.isBreak) workLabel else null
                 )
             }
         } else {
@@ -568,7 +1175,11 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 isBreak = persisted.isBreak,
                 focusMinutes = persisted.focusMinutes,
                 breakMinutes = persisted.breakMinutes,
-                secondsRemaining = persisted.remainingSeconds.coerceAtLeast(1)
+                secondsRemaining = persisted.remainingSeconds.coerceAtLeast(1),
+                activeWorkId = persistedWorkId,
+                activeWorkName = persistedWorkName,
+                lastCompletedBlockMinutes = _pomodoroState.value.lastCompletedBlockMinutes,
+                lastCompletedWorkName = _pomodoroState.value.lastCompletedWorkName
             )
         }
     }
@@ -589,7 +1200,9 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 breakMinutes = current.breakMinutes,
                 endTimeMillis = 0L,
                 remainingSeconds = remaining,
-                sessionCompletedLogged = false
+                sessionCompletedLogged = false,
+                activeWorkId = current.activeWorkId ?: -1L,
+                activeWorkName = current.activeWorkName
             )
             ReminderScheduler.cancelPomodoroFinishAlarm(app)
             NotificationHelper.cancelPomodoroOngoingNotification(app)
@@ -606,11 +1219,20 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 breakMinutes = current.breakMinutes,
                 endTimeMillis = endTime,
                 remainingSeconds = remaining,
-                sessionCompletedLogged = false
+                sessionCompletedLogged = false,
+                activeWorkId = current.activeWorkId ?: -1L,
+                activeWorkName = current.activeWorkName
             )
-            ReminderScheduler.schedulePomodoroFinishAlarm(app, endTime, current.isBreak, durationMinutes)
-            NotificationHelper.showPomodoroOngoingNotification(app, endTime, current.isBreak, durationMinutes)
-            _pomodoroState.update { it.copy(isRunning = true, secondsRemaining = remaining) }
+            ReminderScheduler.schedulePomodoroFinishAlarm(app, endTime, current.isBreak, durationMinutes, current.activeWorkName)
+            NotificationHelper.showPomodoroOngoingNotification(app, endTime, current.isBreak, durationMinutes, current.activeWorkName)
+            _pomodoroState.update {
+                it.copy(
+                    isRunning = true,
+                    secondsRemaining = remaining,
+                    lastCompletedBlockMinutes = null,
+                    lastCompletedWorkName = null
+                )
+            }
             startPomodoroLoop()
         }
     }
@@ -628,7 +1250,9 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                         isBreak = persisted.isBreak,
                         focusMinutes = persisted.focusMinutes,
                         breakMinutes = persisted.breakMinutes,
-                        secondsRemaining = persisted.remainingSeconds.coerceAtLeast(1)
+                        secondsRemaining = persisted.remainingSeconds.coerceAtLeast(1),
+                        activeWorkId = persisted.activeWorkId.takeIf { it > 0L },
+                        activeWorkName = persisted.activeWorkName
                     )
                     break
                 }
@@ -640,39 +1264,51 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 if (remaining <= 0) {
                     val finishedState = _pomodoroState.value
                     val durationMins = if (finishedState.isBreak) finishedState.breakMinutes else finishedState.focusMinutes
+                    val workLabel = finishedState.activeWorkName.ifBlank { "Work Session" }
                     ReminderScheduler.cancelPomodoroFinishAlarm(app)
                     NotificationHelper.cancelPomodoroOngoingNotification(app)
                     if (!finishedState.isBreak && !persisted.sessionCompletedLogged) {
                         logFocusSession(
                             durationMinutes = finishedState.focusMinutes,
                             taskId = null,
-                            taskTitle = "Pomodoro Focus"
+                            taskTitle = workLabel,
+                            workStreamId = finishedState.activeWorkId,
+                            workStreamName = finishedState.activeWorkName
                         )
                         _snackbarEvents.tryEmit(
-                            SnackbarEvent("Focus session logged (${finishedState.focusMinutes}m) — Time for a break")
+                            SnackbarEvent("+${finishedState.focusMinutes}m logged to $workLabel")
                         )
                     } else if (finishedState.isBreak) {
                         _snackbarEvents.tryEmit(
-                            SnackbarEvent("Break finished — Ready for your next focus block")
+                            SnackbarEvent("Break finished — Ready for your next work block")
                         )
                     }
-                    val nextIsBreak = !finishedState.isBreak
-                    val nextSeconds = (if (nextIsBreak) finishedState.breakMinutes else finishedState.focusMinutes) * 60
+                    // Always reset cleanly to Work mode ready for next block (break time never counted)
+                    val nextSeconds = finishedState.focusMinutes * 60
                     userProfileManager.savePomodoroState(
                         isRunning = false,
-                        isBreak = nextIsBreak,
+                        isBreak = false,
                         focusMinutes = finishedState.focusMinutes,
                         breakMinutes = finishedState.breakMinutes,
                         endTimeMillis = 0L,
                         remainingSeconds = nextSeconds,
-                        sessionCompletedLogged = true
+                        sessionCompletedLogged = true,
+                        activeWorkId = finishedState.activeWorkId ?: -1L,
+                        activeWorkName = finishedState.activeWorkName
                     )
-                    NotificationHelper.showPomodoroFinishedNotification(app, finishedState.isBreak, durationMins)
+                    NotificationHelper.showPomodoroFinishedNotification(
+                        app,
+                        finishedState.isBreak,
+                        durationMins,
+                        finishedState.activeWorkName
+                    )
                     _pomodoroState.update {
                         it.copy(
                             isRunning = false,
-                            isBreak = nextIsBreak,
-                            secondsRemaining = nextSeconds
+                            isBreak = false,
+                            secondsRemaining = nextSeconds,
+                            lastCompletedBlockMinutes = if (!finishedState.isBreak) finishedState.focusMinutes else null,
+                            lastCompletedWorkName = if (!finishedState.isBreak) workLabel else null
                         )
                     }
                     break
@@ -699,7 +1335,9 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             breakMinutes = current.breakMinutes,
             endTimeMillis = 0L,
             remainingSeconds = resetSec,
-            sessionCompletedLogged = false
+            sessionCompletedLogged = false,
+            activeWorkId = current.activeWorkId ?: -1L,
+            activeWorkName = current.activeWorkName
         )
         _pomodoroState.update { state ->
             state.copy(
@@ -724,7 +1362,9 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             breakMinutes = state.breakMinutes,
             endTimeMillis = 0L,
             remainingSeconds = targetSeconds,
-            sessionCompletedLogged = false
+            sessionCompletedLogged = false,
+            activeWorkId = state.activeWorkId ?: -1L,
+            activeWorkName = state.activeWorkName
         )
         _pomodoroState.update {
             it.copy(
@@ -746,20 +1386,24 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 focusMinutes = state.focusMinutes,
                 breakMinutes = nextBreak,
                 endTimeMillis = 0L,
-                remainingSeconds = nextBreak * 60
+                remainingSeconds = nextBreak * 60,
+                activeWorkId = state.activeWorkId ?: -1L,
+                activeWorkName = state.activeWorkName
             )
             _pomodoroState.update {
                 it.copy(breakMinutes = nextBreak, secondsRemaining = nextBreak * 60)
             }
         } else {
-            val nextFocus = (state.focusMinutes + deltaMinutes).coerceIn(5, 90)
+            val nextFocus = (state.focusMinutes + deltaMinutes).coerceIn(1, 180)
             userProfileManager.savePomodoroState(
                 isRunning = false,
                 isBreak = false,
                 focusMinutes = nextFocus,
                 breakMinutes = state.breakMinutes,
                 endTimeMillis = 0L,
-                remainingSeconds = nextFocus * 60
+                remainingSeconds = nextFocus * 60,
+                activeWorkId = state.activeWorkId ?: -1L,
+                activeWorkName = state.activeWorkName
             )
             _pomodoroState.update {
                 it.copy(focusMinutes = nextFocus, secondsRemaining = nextFocus * 60)
@@ -767,7 +1411,13 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun logFocusSession(durationMinutes: Int, taskId: Long? = null, taskTitle: String = "") {
+    fun logFocusSession(
+        durationMinutes: Int,
+        taskId: Long? = null,
+        taskTitle: String = "",
+        workStreamId: Long? = null,
+        workStreamName: String = ""
+    ) {
         if (durationMinutes <= 0) return
         viewModelScope.launch {
             focusSessionDao.insertSession(
@@ -776,7 +1426,9 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                     taskId = taskId,
                     taskTitle = taskTitle,
                     completedAt = System.currentTimeMillis(),
-                    localEpochDay = LocalDayUtils.toLocalEpochDay()
+                    localEpochDay = LocalDayUtils.toLocalEpochDay(),
+                    workStreamId = workStreamId,
+                    workStreamName = workStreamName
                 )
             )
         }
@@ -937,7 +1589,8 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteTask(task: TaskEntity) {
         viewModelScope.launch {
-            taskDao.deleteTask(task)
+            val now = System.currentTimeMillis()
+            taskDao.softDeleteTask(task.id, now)
             ReminderScheduler.cancelTaskReminder(getApplication(), task.id)
             if (_zenActiveTask.value?.id == task.id) {
                 _zenActiveTask.value = null
@@ -948,10 +1601,10 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             MonoDoWidgetProvider.updateAllWidgets(getApplication())
             _snackbarEvents.tryEmit(
                 SnackbarEvent(
-                    message = "Task deleted",
+                    message = "Moved to Trash (kept 7 days in Settings)",
                     actionLabel = "Undo",
                     onAction = {
-                        taskDao.insertTask(task)
+                        taskDao.restoreTask(task.id)
                         if (!task.isCompleted && task.reminderAt != null && task.reminderAt > System.currentTimeMillis()) {
                             ReminderScheduler.scheduleTaskReminderAt(getApplication(), task.id, task.reminderAt)
                         }
@@ -959,6 +1612,60 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 )
             )
+        }
+    }
+
+    fun purgeExpiredDeletedTasks() {
+        viewModelScope.launch {
+            taskDao.purgeExpiredDeletedTasks(TaskTrashRetention.cutoffMillis())
+        }
+    }
+
+    fun restoreDeletedTask(task: TaskEntity) {
+        viewModelScope.launch {
+            taskDao.restoreTask(task.id)
+            if (!task.isCompleted && task.reminderAt != null && task.reminderAt > System.currentTimeMillis()) {
+                ReminderScheduler.scheduleTaskReminderAt(getApplication(), task.id, task.reminderAt)
+            }
+            MonoDoWidgetProvider.updateAllWidgets(getApplication())
+            _snackbarEvents.tryEmit(SnackbarEvent("Restored \"${task.title}\""))
+        }
+    }
+
+    fun restoreAllDeletedTasks() {
+        viewModelScope.launch {
+            val trashed = taskDao.getDeletedTasksSync()
+                .filter { TaskTrashRetention.isWithinRetention(it.deletedAt) }
+            if (trashed.isEmpty()) return@launch
+            taskDao.restoreAllDeletedTasks()
+            val now = System.currentTimeMillis()
+            trashed.forEach { task ->
+                if (!task.isCompleted && task.reminderAt != null && task.reminderAt > now) {
+                    ReminderScheduler.scheduleTaskReminderAt(getApplication(), task.id, task.reminderAt)
+                }
+            }
+            MonoDoWidgetProvider.updateAllWidgets(getApplication())
+            _snackbarEvents.tryEmit(
+                SnackbarEvent("Restored ${trashed.size} ${if (trashed.size == 1) "task" else "tasks"}")
+            )
+        }
+    }
+
+    fun permanentlyDeleteTask(task: TaskEntity) {
+        viewModelScope.launch {
+            taskDao.deleteTask(task)
+            ReminderScheduler.cancelTaskReminder(getApplication(), task.id)
+            _snackbarEvents.tryEmit(SnackbarEvent("Permanently deleted \"${task.title}\""))
+        }
+    }
+
+    fun emptyDeletedTasksTrash() {
+        viewModelScope.launch {
+            val count = recentlyDeletedTasks.value.size
+            taskDao.emptyDeletedTasks()
+            if (count > 0) {
+                _snackbarEvents.tryEmit(SnackbarEvent("Emptied Trash ($count removed)"))
+            }
         }
     }
 
@@ -1039,11 +1746,12 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     fun clearCompletedTasks() {
         viewModelScope.launch {
             val completed = allTasks.value.filter { it.isCompleted }
-            completed.forEach { taskDao.deleteTask(it) }
+            val now = System.currentTimeMillis()
+            completed.forEach { taskDao.softDeleteTask(it.id, now) }
             MonoDoWidgetProvider.updateAllWidgets(getApplication())
             if (completed.isNotEmpty()) {
                 _snackbarEvents.tryEmit(
-                    SnackbarEvent("Cleared ${completed.size} completed ${if (completed.size == 1) "task" else "tasks"}")
+                    SnackbarEvent("Moved ${completed.size} completed ${if (completed.size == 1) "task" else "tasks"} to Trash (7 days)")
                 )
             }
         }
@@ -1143,7 +1851,13 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
 
     // ==================== NOTES CRUD + NOTE-TO-TASK ====================
 
-    fun createNote(title: String, content: String, category: String = "General", isPinned: Boolean = false) {
+    fun createNote(
+        title: String,
+        content: String,
+        category: String = "General",
+        isPinned: Boolean = false,
+        links: List<NoteLink> = emptyList()
+    ) {
         viewModelScope.launch {
             val note = NoteEntity(
                 title = title.trim(),
@@ -1151,7 +1865,8 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 category = category.trim().ifBlank { "General" },
                 isPinned = isPinned,
                 createdAt = System.currentTimeMillis(),
-                updatedAt = System.currentTimeMillis()
+                updatedAt = System.currentTimeMillis(),
+                links = links
             )
             noteDao.insertNote(note)
         }
@@ -1247,9 +1962,20 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             birthdayDao.deleteAllBirthdays()
             routineTemplateDao.deleteAllTemplates()
             focusSessionDao.deleteAllSessions()
+            workStreamDao.deleteAllWorkStreams()
             userProfileManager.resetProfile()
+            stopVoiceDictation()
+            aiGenerateJob?.cancel()
+            aiConfigManager.clearAll()
+            _aiSettings.value = aiConfigManager.loadSettings()
+            _fetchedModelsByProvider.value = emptyMap()
+            _aiConnectionStatus.value = null
+            _aiGenerationState.value = AiTaskGenerationState.Idle
+            _aiPromptText.value = ""
             _themeMode.value = AppThemeMode.LIGHT_PAPER
             _isAppLockEnabled.value = false
+            _hasCustomPin.value = false
+            _defaultBirthdayWishTemplate.value = userProfileManager.getDefaultBirthdayWishTemplate()
             _isPinnedTodayEnabled.value = false
             _dismissedSelfBirthdayYear.value = -1
             ReminderScheduler.cancelDailyReminder(getApplication())
@@ -1263,8 +1989,9 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
     fun exportJsonBackup(): String {
         val root = JSONObject()
         root.put("app", "MonoDo")
-        root.put("version", 6)
+        root.put("version", 8)
         root.put("themeMode", _themeMode.value.name)
+        root.put("defaultBirthdayWishTemplate", _defaultBirthdayWishTemplate.value)
         root.put("timestamp", System.currentTimeMillis())
         root.put("exportedAt", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()))
 
@@ -1307,6 +2034,15 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 put("isPinned", n.isPinned)
                 put("createdAt", n.createdAt)
                 put("updatedAt", n.updatedAt)
+                val linksArr = JSONArray()
+                n.links.forEach { lnk ->
+                    linksArr.put(JSONObject().apply {
+                        put("id", lnk.id)
+                        put("label", lnk.label)
+                        put("url", lnk.url)
+                    })
+                }
+                put("links", linksArr)
             })
         }
         root.put("notes", notesArray)
@@ -1345,6 +2081,18 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         }
         root.put("customCategories", categoriesArray)
 
+        val workStreamsArray = JSONArray()
+        allWorkStreams.value.forEach { ws ->
+            workStreamsArray.put(JSONObject().apply {
+                put("id", ws.id)
+                put("name", ws.name)
+                put("colorHex", ws.colorHex)
+                put("defaultBlockMinutes", ws.defaultBlockMinutes)
+                put("createdAt", ws.createdAt)
+            })
+        }
+        root.put("workStreams", workStreamsArray)
+
         val focusArray = JSONArray()
         focusSessions.value.forEach { f ->
             focusArray.put(JSONObject().apply {
@@ -1354,6 +2102,8 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 put("taskTitle", f.taskTitle)
                 put("completedAt", f.completedAt)
                 put("localEpochDay", f.localEpochDay)
+                if (f.workStreamId != null) put("workStreamId", f.workStreamId)
+                put("workStreamName", f.workStreamName)
             })
         }
         root.put("focusSessions", focusArray)
@@ -1371,6 +2121,9 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 put("hoursBeforeMidnight", b.hoursBeforeMidnight)
                 put("notifyAtMidnight", b.notifyAtMidnight)
                 put("createdAt", b.createdAt)
+                put("customWishMessage", b.customWishMessage)
+                if (b.eveReminderHour != null) put("eveReminderHour", b.eveReminderHour)
+                if (b.eveReminderMinute != null) put("eveReminderMinute", b.eveReminderMinute)
             })
         }
         root.put("birthdays", birthdaysArray)
@@ -1417,6 +2170,10 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
 
             root.optString("themeMode", "").takeIf { it.isNotBlank() }?.let { rawTheme ->
                 runCatching { AppThemeMode.valueOf(rawTheme) }.getOrNull()?.let { setThemeMode(it) }
+            }
+            root.optString("defaultBirthdayWishTemplate", "").takeIf { it.isNotBlank() }?.let { tpl ->
+                userProfileManager.setDefaultBirthdayWishTemplate(tpl)
+                _defaultBirthdayWishTemplate.value = userProfileManager.getDefaultBirthdayWishTemplate()
             }
 
             viewModelScope.launch {
@@ -1492,6 +2249,23 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                 if (notesArray != null) {
                     for (i in 0 until notesArray.length()) {
                         val nObj = notesArray.getJSONObject(i)
+                        val linksList = mutableListOf<NoteLink>()
+                        val linksArr = nObj.optJSONArray("links")
+                        if (linksArr != null) {
+                            for (j in 0 until linksArr.length()) {
+                                val lObj = linksArr.getJSONObject(j)
+                                val safeUrl = NoteLinkValidator.normalizeAndValidate(lObj.optString("url", ""))
+                                if (safeUrl != null) {
+                                    linksList.add(
+                                        NoteLink(
+                                            id = lObj.optString("id", UUID.randomUUID().toString()),
+                                            label = lObj.optString("label", "").trim(),
+                                            url = safeUrl
+                                        )
+                                    )
+                                }
+                            }
+                        }
                         noteDao.insertNote(
                             NoteEntity(
                                 id = nObj.optLong("id", 0L),
@@ -1500,7 +2274,8 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                                 category = nObj.optString("category", "General"),
                                 isPinned = nObj.optBoolean("isPinned", false),
                                 createdAt = nObj.optLong("createdAt", System.currentTimeMillis()),
-                                updatedAt = nObj.optLong("updatedAt", System.currentTimeMillis())
+                                updatedAt = nObj.optLong("updatedAt", System.currentTimeMillis()),
+                                links = linksList
                             )
                         )
                     }
@@ -1537,6 +2312,25 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
+                val workStreamsArray = root.optJSONArray("workStreams")
+                if (workStreamsArray != null) {
+                    for (i in 0 until workStreamsArray.length()) {
+                        val wObj = workStreamsArray.getJSONObject(i)
+                        val name = wObj.optString("name", "").trim()
+                        if (name.isNotBlank()) {
+                            workStreamDao.insertWorkStream(
+                                WorkStreamEntity(
+                                    id = wObj.optLong("id", 0L),
+                                    name = name,
+                                    colorHex = wObj.optString("colorHex", "#2563EB"),
+                                    defaultBlockMinutes = wObj.optInt("defaultBlockMinutes", 25).coerceIn(1, 180),
+                                    createdAt = wObj.optLong("createdAt", System.currentTimeMillis())
+                                )
+                            )
+                        }
+                    }
+                }
+
                 val focusArray = root.optJSONArray("focusSessions")
                 if (focusArray != null) {
                     for (i in 0 until focusArray.length()) {
@@ -1548,7 +2342,9 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                                 taskId = if (fObj.has("taskId") && !fObj.isNull("taskId")) fObj.getLong("taskId") else null,
                                 taskTitle = fObj.optString("taskTitle", ""),
                                 completedAt = fObj.optLong("completedAt", System.currentTimeMillis()),
-                                localEpochDay = fObj.optLong("localEpochDay", LocalDayUtils.toLocalEpochDay())
+                                localEpochDay = fObj.optLong("localEpochDay", LocalDayUtils.toLocalEpochDay()),
+                                workStreamId = if (fObj.has("workStreamId") && !fObj.isNull("workStreamId")) fObj.getLong("workStreamId") else null,
+                                workStreamName = fObj.optString("workStreamName", "")
                             )
                         )
                     }
@@ -1568,7 +2364,10 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
                             note = bObj.optString("note", ""),
                             hoursBeforeMidnight = bObj.optInt("hoursBeforeMidnight", 3).coerceIn(1, 48),
                             notifyAtMidnight = bObj.optBoolean("notifyAtMidnight", true),
-                            createdAt = bObj.optLong("createdAt", System.currentTimeMillis())
+                            createdAt = bObj.optLong("createdAt", System.currentTimeMillis()),
+                            customWishMessage = bObj.optString("customWishMessage", ""),
+                            eveReminderHour = if (bObj.has("eveReminderHour") && !bObj.isNull("eveReminderHour")) bObj.getInt("eveReminderHour").coerceIn(0, 23) else null,
+                            eveReminderMinute = if (bObj.has("eveReminderMinute") && !bObj.isNull("eveReminderMinute")) bObj.getInt("eveReminderMinute").coerceIn(0, 59) else null
                         )
                         val insertedId = birthdayDao.insertBirthday(entity)
                         ReminderScheduler.scheduleBirthdayReminders(getApplication(), entity.copy(id = insertedId))
@@ -1816,10 +2615,351 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         _dismissedUpdateTag.value = tag
     }
 
+    // ==================== BYOK AI ASSISTANT & ASSEMBLYAI VOICE ====================
+
+    fun saveAiProviderConfig(
+        provider: AiProviderType,
+        apiKey: String,
+        modelId: String,
+        baseUrl: String = ""
+    ) {
+        val updated = aiConfigManager.saveProviderConfig(
+            provider = provider,
+            apiKey = apiKey,
+            modelId = modelId,
+            baseUrl = baseUrl,
+            activateIfFirstReady = true
+        )
+        _aiSettings.value = updated
+        val isNowActive = updated.activeProvider == provider
+        val msg = if (isNowActive) {
+            "${provider.displayName} saved & active"
+        } else {
+            "${provider.displayName} configuration saved"
+        }
+        _aiConnectionStatus.value = true to msg
+        _snackbarEvents.tryEmit(SnackbarEvent(msg))
+    }
+
+    fun setActiveAiProvider(provider: AiProviderType) {
+        val updated = aiConfigManager.setActiveProvider(provider)
+        _aiSettings.value = updated
+        val msg = "${provider.displayName} is now your active AI provider"
+        _aiConnectionStatus.value = true to msg
+        _snackbarEvents.tryEmit(SnackbarEvent(msg))
+    }
+
+    fun saveAssemblyAiConfig(
+        apiKey: String,
+        speechModel: String,
+        languageCode: String,
+        prompt: String
+    ) {
+        val updated = aiConfigManager.saveAssemblyAiConfig(
+            apiKey = apiKey,
+            speechModel = speechModel,
+            languageCode = languageCode,
+            prompt = prompt
+        )
+        _aiSettings.value = updated
+        val msg = "AssemblyAI voice settings saved"
+        _aiConnectionStatus.value = true to msg
+        _snackbarEvents.tryEmit(SnackbarEvent(msg))
+    }
+
+    fun clearAiConnectionStatus() {
+        _aiConnectionStatus.value = null
+    }
+
+    fun fetchModelsForProvider(
+        provider: AiProviderType,
+        draftApiKey: String,
+        draftBaseUrl: String = ""
+    ) {
+        if (!AppUpdateManager.isOnline(getApplication())) {
+            _aiConnectionStatus.value = false to "You're offline. Connect to the internet to fetch models."
+            return
+        }
+        viewModelScope.launch {
+            _isFetchingModels.value = true
+            _aiConnectionStatus.value = null
+            val draftConfig = ProviderCredentialConfig(
+                apiKey = draftApiKey.trim(),
+                modelId = _aiSettings.value.configFor(provider).modelId,
+                baseUrl = draftBaseUrl.trim()
+            )
+            val result = aiProviderClient.fetchModels(provider, draftConfig)
+            _isFetchingModels.value = false
+            result.fold(
+                onSuccess = { models ->
+                    _fetchedModelsByProvider.update { it + (provider to models) }
+                    _aiConnectionStatus.value = true to "Fetched ${models.size} models from ${provider.displayName}"
+                },
+                onFailure = { err ->
+                    _aiConnectionStatus.value = false to (err.message ?: "Failed to fetch models from ${provider.displayName}")
+                }
+            )
+        }
+    }
+
+    fun testAiProviderConnection(
+        provider: AiProviderType,
+        draftApiKey: String,
+        draftModelId: String,
+        draftBaseUrl: String = ""
+    ) {
+        if (!AppUpdateManager.isOnline(getApplication())) {
+            _aiConnectionStatus.value = false to "You're offline. Connect to the internet to test connection."
+            return
+        }
+        viewModelScope.launch {
+            _isFetchingModels.value = true
+            _aiConnectionStatus.value = null
+            val draftConfig = ProviderCredentialConfig(
+                apiKey = draftApiKey.trim(),
+                modelId = draftModelId.trim(),
+                baseUrl = draftBaseUrl.trim()
+            )
+            val result = aiProviderClient.testConnection(provider, draftConfig)
+            _isFetchingModels.value = false
+            result.fold(
+                onSuccess = { message ->
+                    _aiConnectionStatus.value = true to message
+                },
+                onFailure = { err ->
+                    _aiConnectionStatus.value = false to (err.message ?: "Connection test failed.")
+                }
+            )
+        }
+    }
+
+    fun updateAiPromptText(text: String) {
+        _aiPromptText.value = text
+    }
+
+    fun startVoiceDictation() {
+        val assemblyConfig = _aiSettings.value.assemblyAi
+        if (assemblyConfig.apiKey.isBlank()) {
+            _voiceDictationState.value = VoiceDictationState.Error(
+                "Add your AssemblyAI API key in Settings → AI & Voice to use voice dictation."
+            )
+            return
+        }
+        if (!AppUpdateManager.isOnline(getApplication())) {
+            _voiceDictationState.value = VoiceDictationState.Error(
+                "You're offline. Voice dictation needs an internet connection."
+            )
+            return
+        }
+
+        stopVoiceDictation()
+        _voiceDictationState.value = VoiceDictationState.Connecting
+
+        assemblyAiClient.start(
+            config = assemblyConfig,
+            scope = viewModelScope,
+            onConnected = {
+                _voiceDictationState.value = VoiceDictationState.Listening(
+                    elapsedSeconds = 0,
+                    interimTranscript = ""
+                )
+                voiceTimerJob?.cancel()
+                voiceTimerJob = viewModelScope.launch {
+                    var secs = 0
+                    while (true) {
+                        delay(1000L)
+                        secs++
+                        val current = _voiceDictationState.value
+                        if (current is VoiceDictationState.Listening) {
+                            _voiceDictationState.value = current.copy(elapsedSeconds = secs)
+                        } else {
+                            break
+                        }
+                    }
+                }
+            },
+            onPartialTranscript = { partial ->
+                val current = _voiceDictationState.value
+                if (current is VoiceDictationState.Listening) {
+                    _voiceDictationState.value = current.copy(interimTranscript = partial)
+                }
+            },
+            onFinalTurn = { finalizedText ->
+                val clean = finalizedText.trim()
+                if (clean.isNotBlank()) {
+                    _aiPromptText.update { existing ->
+                        val base = existing.trimEnd()
+                        if (base.isBlank()) clean else "$base $clean"
+                    }
+                }
+            },
+            onError = { errorMsg ->
+                voiceTimerJob?.cancel()
+                voiceTimerJob = null
+                _voiceDictationState.value = VoiceDictationState.Error(errorMsg)
+            },
+            onStopped = {
+                voiceTimerJob?.cancel()
+                voiceTimerJob = null
+                if (_voiceDictationState.value !is VoiceDictationState.Error) {
+                    _voiceDictationState.value = VoiceDictationState.Idle
+                }
+            }
+        )
+    }
+
+    fun stopVoiceDictation() {
+        voiceTimerJob?.cancel()
+        voiceTimerJob = null
+        // Preserve any visible interim transcript if the user stops mid-sentence before end-of-turn
+        val currentListening = _voiceDictationState.value as? VoiceDictationState.Listening
+        val leftoverInterim = currentListening?.interimTranscript?.trim().orEmpty()
+        assemblyAiClient.stop()
+        if (leftoverInterim.isNotBlank()) {
+            _aiPromptText.update { existing ->
+                val base = existing.trimEnd()
+                when {
+                    base.isBlank() -> leftoverInterim
+                    base.endsWith(leftoverInterim, ignoreCase = true) -> base
+                    else -> "$base $leftoverInterim"
+                }
+            }
+        }
+        _voiceDictationState.value = VoiceDictationState.Idle
+    }
+
+    fun clearVoiceDictationError() {
+        if (_voiceDictationState.value is VoiceDictationState.Error) {
+            _voiceDictationState.value = VoiceDictationState.Idle
+        }
+    }
+
+    fun generateTasksWithAi(promptOverride: String? = null) {
+        // Ensure microphone is cleanly stopped before generating tasks
+        if (_voiceDictationState.value is VoiceDictationState.Listening ||
+            _voiceDictationState.value is VoiceDictationState.Connecting
+        ) {
+            stopVoiceDictation()
+        }
+
+        val prompt = (promptOverride ?: _aiPromptText.value).trim()
+        if (prompt.isBlank()) {
+            _aiGenerationState.value = AiTaskGenerationState.Error(
+                "Describe your tasks or dictate with the mic first."
+            )
+            return
+        }
+
+        val settings = _aiSettings.value
+        val provider = settings.activeProvider
+        val config = settings.configFor(provider)
+        if (!settings.isActiveProviderReady()) {
+            _aiGenerationState.value = AiTaskGenerationState.Error(
+                "Set up ${provider.displayName} (API key & model) in Settings → AI & Voice first."
+            )
+            return
+        }
+        if (!AppUpdateManager.isOnline(getApplication())) {
+            _aiGenerationState.value = AiTaskGenerationState.Error(
+                "You're offline. Connect to the internet to generate tasks with AI."
+            )
+            return
+        }
+
+        aiGenerateJob?.cancel()
+        _aiGenerationState.value = AiTaskGenerationState.Generating(
+            providerName = provider.displayName,
+            modelId = config.modelId
+        )
+
+        val categories = categoryList.value.filterNot { it.equals("All", ignoreCase = true) }
+
+        aiGenerateJob = viewModelScope.launch {
+            val result = aiProviderClient.generateTasks(
+                provider = provider,
+                config = config,
+                userPrompt = prompt,
+                availableCategories = categories
+            )
+            result.fold(
+                onSuccess = { parsed ->
+                    _aiGenerationState.value = AiTaskGenerationState.Preview(
+                        drafts = parsed.drafts,
+                        assistantSummary = parsed.summary
+                    )
+                },
+                onFailure = { err ->
+                    _aiGenerationState.value = AiTaskGenerationState.Error(
+                        err.message ?: "Could not generate tasks from ${provider.displayName}."
+                    )
+                }
+            )
+        }
+    }
+
+    fun toggleAiDraftSelection(draftId: String) {
+        val current = _aiGenerationState.value as? AiTaskGenerationState.Preview ?: return
+        val updated = current.drafts.map { draft ->
+            if (draft.draftId == draftId) draft.copy(isSelected = !draft.isSelected) else draft
+        }
+        _aiGenerationState.value = current.copy(drafts = updated)
+    }
+
+    fun removeAiDraft(draftId: String) {
+        val current = _aiGenerationState.value as? AiTaskGenerationState.Preview ?: return
+        val remaining = current.drafts.filterNot { it.draftId == draftId }
+        _aiGenerationState.value = if (remaining.isEmpty()) {
+            AiTaskGenerationState.Idle
+        } else {
+            current.copy(drafts = remaining)
+        }
+    }
+
+    fun clearAiGenerationState(clearPrompt: Boolean = false) {
+        aiGenerateJob?.cancel()
+        aiGenerateJob = null
+        _aiGenerationState.value = AiTaskGenerationState.Idle
+        if (clearPrompt) {
+            _aiPromptText.value = ""
+        }
+    }
+
+    fun commitSelectedAiDrafts(): Int {
+        val current = _aiGenerationState.value as? AiTaskGenerationState.Preview ?: return 0
+        val selected = current.drafts.filter { it.isSelected && it.title.isNotBlank() }
+        if (selected.isEmpty()) return 0
+
+        selected.forEach { draft ->
+            createTask(
+                title = draft.title,
+                description = draft.description,
+                category = draft.category,
+                priority = draft.priority,
+                dueDate = draft.dueDateMillis,
+                subtaskTitles = draft.subtasks,
+                recurrence = draft.recurrence,
+                reminderAt = draft.reminderAtMillis
+            )
+        }
+
+        val count = selected.size
+        val summaryText = if (count == 1) {
+            "Added \"${selected.first().title}\" via AI"
+        } else {
+            "Added $count AI-generated tasks"
+        }
+        _snackbarEvents.tryEmit(SnackbarEvent(summaryText))
+        clearAiGenerationState(clearPrompt = true)
+        return count
+    }
+
     override fun onCleared() {
         super.onCleared()
         pomodoroJob?.cancel()
         updateDownloadJob?.cancel()
+        aiGenerateJob?.cancel()
+        voiceTimerJob?.cancel()
+        assemblyAiClient.stop()
         AppUpdateManager.cancelActiveDownload()
     }
 }

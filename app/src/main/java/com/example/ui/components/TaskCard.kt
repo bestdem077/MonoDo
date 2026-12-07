@@ -11,6 +11,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,8 +29,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -47,6 +50,9 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -76,6 +82,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -114,6 +121,7 @@ fun TaskCard(
 ) {
     val colors = MonoDoThemeTokens.colors
     var isExpanded by remember(task.id) { mutableStateOf(false) }
+    var isActionsMenuOpen by remember(task.id) { mutableStateOf(false) }
     var newSubtaskText by remember(task.id) { mutableStateOf("") }
     val view = LocalView.current
     val hapticFeedback = LocalHapticFeedback.current
@@ -124,19 +132,13 @@ fun TaskCard(
     var hasTriggeredThresholdHaptic by remember { mutableStateOf(false) }
 
     val completeThresholdPx = with(density) { 88.dp.toPx() }
-    val actionRevealThresholdPx = with(density) { 68.dp.toPx() }
-    val maxRightSwipePx = with(density) { 150.dp.toPx() }
-    val actionWidthDp = when {
-        onEditTask != null && onRescheduleTask != null -> 236.dp
-        onRescheduleTask != null -> 196.dp
-        onEditTask != null -> 144.dp
-        else -> 92.dp
-    }
-    val maxLeftSwipePx = with(density) { actionWidthDp.toPx() }
+    val deleteThresholdPx = with(density) { 96.dp.toPx() }
+    val maxRightSwipePx = with(density) { 140.dp.toPx() }
+    val maxLeftSwipePx = with(density) { 140.dp.toPx() }
 
-    // Single-open swipe coordination: auto-close when another card becomes active
+    // Ensure card never stays stuck slid open if coordinated externally
     LaunchedEffect(isSwipeOpen) {
-        if (!isSwipeOpen && swipeOffsetX.value < -1f) {
+        if (!isSwipeOpen && abs(swipeOffsetX.value) > 1f) {
             swipeOffsetX.animateTo(
                 targetValue = 0f,
                 animationSpec = spring(
@@ -146,8 +148,6 @@ fun TaskCard(
             )
         }
     }
-
-    val isSlidOpenLeft = swipeOffsetX.value <= -actionRevealThresholdPx * 0.5f
 
     val completedSubtasksCount = task.subtasks.count { it.isCompleted }
     val totalSubtasksCount = task.subtasks.size
@@ -172,7 +172,7 @@ fun TaskCard(
 
     val cardBorderColor by animateColorAsState(
         targetValue = when {
-            isSlidOpenLeft -> colors.accent
+            isActionsMenuOpen -> colors.accentBorder
             isExpanded -> colors.softBorder
             task.isCompleted -> colors.border
             else -> colors.softBorder
@@ -183,6 +183,9 @@ fun TaskCard(
     val isOverdue = remember(task.dueDate, task.isCompleted) {
         !task.isCompleted && LocalDayUtils.isOverdue(task.dueDate)
     }
+
+    val isDueToday = remember(task.dueDate) { LocalDayUtils.isToday(task.dueDate) }
+    val isDueTomorrow = remember(task.dueDate) { LocalDayUtils.isTomorrow(task.dueDate) }
 
     val dueDateLabel = remember(task.dueDate) {
         task.dueDate?.let { ts ->
@@ -199,35 +202,39 @@ fun TaskCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
     ) {
-        // Background Layer: Rendered only when actively sliding
+        // Background Layer: Rendered only during active drag gesture (always springs back cleanly)
         if (abs(swipeOffsetX.value) > 0.5f) {
+            val isRightSwipe = swipeOffsetX.value > 0f
+            val reachedComplete = swipeOffsetX.value >= completeThresholdPx
+            val reachedDelete = swipeOffsetX.value <= -deleteThresholdPx
+
             Box(
                 modifier = Modifier
                     .matchParentSize()
                     .clip(RoundedCornerShape(16.dp))
                     .background(
                         when {
-                            swipeOffsetX.value > 0f -> colors.accentSoft
-                            swipeOffsetX.value < 0f -> colors.surfaceVariant
-                            else -> Color.Transparent
+                            isRightSwipe -> colors.accentSoft
+                            else -> colors.dangerSoft
                         }
                     )
                     .border(
                         width = 1.dp,
                         color = when {
-                            swipeOffsetX.value >= completeThresholdPx -> colors.accent
-                            swipeOffsetX.value < 0f -> colors.border
-                            else -> Color.Transparent
+                            reachedComplete -> colors.accent
+                            reachedDelete -> colors.danger
+                            isRightSwipe -> colors.accentBorder
+                            else -> colors.dangerBorder
                         },
                         shape = RoundedCornerShape(16.dp)
                     )
             ) {
-                if (swipeOffsetX.value > 0f) {
-                    val progressScale = (swipeOffsetX.value / completeThresholdPx).coerceIn(0.75f, 1.15f)
+                if (isRightSwipe) {
+                    val progressScale = (swipeOffsetX.value / completeThresholdPx).coerceIn(0.8f, 1.12f)
                     Row(
                         modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .padding(start = 18.dp),
+                            .align(if (isExpanded) Alignment.TopStart else Alignment.CenterStart)
+                            .padding(start = 18.dp, top = if (isExpanded) 18.dp else 0.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -236,14 +243,14 @@ fun TaskCard(
                                 .size(28.dp)
                                 .scale(progressScale)
                                 .clip(CircleShape)
-                                .background(if (swipeOffsetX.value >= completeThresholdPx) colors.accent else colors.surface)
+                                .background(if (reachedComplete) colors.accent else colors.surface)
                                 .border(1.5.dp, colors.accent, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Check,
                                 contentDescription = "Complete Task",
-                                tint = if (swipeOffsetX.value >= completeThresholdPx) Color.White else colors.accent,
+                                tint = if (reachedComplete) Color.White else colors.accent,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -254,78 +261,37 @@ fun TaskCard(
                             fontWeight = FontWeight.Bold
                         )
                     }
-                } else if (swipeOffsetX.value < 0f) {
+                } else {
+                    val progressScale = (abs(swipeOffsetX.value) / deleteThresholdPx).coerceIn(0.8f, 1.12f)
                     Row(
                         modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(end = 10.dp)
-                            .testTag("swipe_inline_actions_${task.id}"),
+                            .align(if (isExpanded) Alignment.TopEnd else Alignment.CenterEnd)
+                            .padding(end = 18.dp, top = if (isExpanded) 18.dp else 0.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (onEditTask != null) {
-                            SwipeActionPill(
-                                label = "Edit",
-                                icon = Icons.Default.Edit,
-                                containerColor = colors.accentSoft,
-                                contentColor = colors.accent,
-                                borderColor = colors.accentBorder,
-                                testTag = "inline_swipe_action_edit_${task.id}",
-                                onClick = {
-                                    HapticFeedbackHelper.performSelectionHaptic(view, hapticFeedback)
-                                    onSwipeOpenChanged?.invoke(false)
-                                    coroutineScope.launch { swipeOffsetX.animateTo(0f, spring()) }
-                                    onEditTask()
-                                }
-                            )
-                        }
-
-                        if (onRescheduleTask != null) {
-                            SwipeActionPill(
-                                label = "Today",
-                                containerColor = colors.surface,
-                                contentColor = colors.primaryInk,
-                                borderColor = colors.border,
-                                testTag = "inline_swipe_action_today_${task.id}",
-                                onClick = {
-                                    HapticFeedbackHelper.performSelectionHaptic(view, hapticFeedback)
-                                    val todayEnd = QuickDateCalculator.getDeadlineTimestamp(QuickDeadlinePreset.TODAY)
-                                    onRescheduleTask(todayEnd)
-                                    onSwipeOpenChanged?.invoke(false)
-                                    coroutineScope.launch { swipeOffsetX.animateTo(0f, spring()) }
-                                }
-                            )
-
-                            SwipeActionPill(
-                                label = "Tmrw",
-                                containerColor = colors.surface,
-                                contentColor = colors.primaryInk,
-                                borderColor = colors.border,
-                                testTag = "inline_swipe_action_tomorrow_${task.id}",
-                                onClick = {
-                                    HapticFeedbackHelper.performSelectionHaptic(view, hapticFeedback)
-                                    val tomorrowEnd = QuickDateCalculator.getDeadlineTimestamp(QuickDeadlinePreset.TOMORROW)
-                                    onRescheduleTask(tomorrowEnd)
-                                    onSwipeOpenChanged?.invoke(false)
-                                    coroutineScope.launch { swipeOffsetX.animateTo(0f, spring()) }
-                                }
-                            )
-                        }
-
-                        SwipeActionPill(
-                            label = "Delete",
-                            icon = Icons.Default.DeleteOutline,
-                            containerColor = colors.danger,
-                            contentColor = Color.White,
-                            borderColor = colors.danger,
-                            testTag = "inline_swipe_action_delete_${task.id}",
-                            onClick = {
-                                HapticFeedbackHelper.performDeleteHaptic(view, hapticFeedback)
-                                onSwipeOpenChanged?.invoke(false)
-                                coroutineScope.launch { swipeOffsetX.snapTo(0f) }
-                                onDeleteTask()
-                            }
+                        Text(
+                            text = "Delete",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.danger,
+                            fontWeight = FontWeight.Bold
                         )
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .scale(progressScale)
+                                .clip(CircleShape)
+                                .background(if (reachedDelete) colors.danger else colors.surface)
+                                .border(1.5.dp, colors.danger, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteOutline,
+                                contentDescription = "Delete Task",
+                                tint = if (reachedDelete) Color.White else colors.danger,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -350,12 +316,12 @@ fun TaskCard(
                                 .coerceIn(-maxLeftSwipePx, maxRightSwipePx)
                             val crossedRight = nextOffset >= completeThresholdPx &&
                                     swipeOffsetX.value < completeThresholdPx
-                            val crossedLeft = nextOffset <= -actionRevealThresholdPx &&
-                                    swipeOffsetX.value > -actionRevealThresholdPx
+                            val crossedLeft = nextOffset <= -deleteThresholdPx &&
+                                    swipeOffsetX.value > -deleteThresholdPx
                             if ((crossedRight || crossedLeft) && !hasTriggeredThresholdHaptic) {
                                 hasTriggeredThresholdHaptic = true
                                 HapticFeedbackHelper.performSwipeActionHaptic(view, hapticFeedback)
-                            } else if (abs(nextOffset) < minOf(completeThresholdPx, actionRevealThresholdPx) * 0.7f) {
+                            } else if (abs(nextOffset) < minOf(completeThresholdPx, deleteThresholdPx) * 0.7f) {
                                 hasTriggeredThresholdHaptic = false
                             }
                             coroutineScope.launch {
@@ -377,15 +343,11 @@ fun TaskCard(
                                             )
                                         )
                                     }
-                                    swipeOffsetX.value <= -actionRevealThresholdPx -> {
-                                        onSwipeOpenChanged?.invoke(true)
-                                        swipeOffsetX.animateTo(
-                                            targetValue = -maxLeftSwipePx,
-                                            animationSpec = spring(
-                                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                                stiffness = Spring.StiffnessMedium
-                                            )
-                                        )
+                                    swipeOffsetX.value <= -deleteThresholdPx -> {
+                                        HapticFeedbackHelper.performDeleteHaptic(view, hapticFeedback)
+                                        onSwipeOpenChanged?.invoke(false)
+                                        swipeOffsetX.snapTo(0f)
+                                        onDeleteTask()
                                     }
                                     else -> {
                                         onSwipeOpenChanged?.invoke(false)
@@ -452,14 +414,9 @@ fun TaskCard(
                         modifier = Modifier.testTag("task_checkbox_${task.id}")
                     )
 
-                    // Subtle monochrome priority indicator dots
-                    SubtleMonochromeLevelIndicator(
-                        priority = task.priority,
-                        isCompleted = task.isCompleted,
-                        modifier = Modifier.padding(top = 15.dp, end = 8.dp)
-                    )
+                    Spacer(modifier = Modifier.width(2.dp))
 
-                    // Title, description and metadata
+                    // Title, description and clean inline metadata
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -515,94 +472,108 @@ fun TaskCard(
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
 
-                        // Metadata FlowRow so badges wrap gracefully on compact screens
+                        // Clean Swiss inline metadata row (zero stacked boxes)
+                        val style = CategoryTheme.getStyle(task.category, colors.isDark)
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            val style = CategoryTheme.getStyle(task.category, colors.isDark)
-                            Box(
+                            // Category dot + name
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(style.backgroundColor)
-                                    .border(1.dp, style.borderColor, RoundedCornerShape(6.dp))
+                                    .clip(RoundedCornerShape(4.dp))
                                     .clickable(enabled = onCategoryClick != null) {
                                         onCategoryClick?.invoke(task.category)
                                     }
-                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                                    .padding(vertical = 1.dp)
                             ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (task.isCompleted) colors.mutedInk else style.accentColor)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
                                 Text(
                                     text = task.category,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = style.textColor,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp
+                                    color = if (task.isCompleted) colors.mutedInk else colors.secondaryInk,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 11.sp
                                 )
                             }
 
-                            MonochromePriorityBadge(
-                                priority = task.priority,
-                                isCompleted = task.isCompleted
+                            Text(
+                                text = "·",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.mutedInk,
+                                fontSize = 11.sp
+                            )
+
+                            // Crisp inline Priority label
+                            val priorityLabel = when (task.priority) {
+                                TaskPriority.HIGH -> "High"
+                                TaskPriority.MEDIUM -> "Medium"
+                                TaskPriority.LOW -> "Low"
+                            }
+                            Text(
+                                text = priorityLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = when {
+                                    task.isCompleted -> colors.mutedInk
+                                    task.priority == TaskPriority.HIGH -> colors.primaryInk
+                                    else -> colors.secondaryInk
+                                },
+                                fontWeight = if (!task.isCompleted && task.priority == TaskPriority.HIGH) {
+                                    FontWeight.Bold
+                                } else {
+                                    FontWeight.Medium
+                                },
+                                fontSize = 11.sp
                             )
 
                             if (dueDateLabel != null) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(if (isOverdue) colors.dangerSoft else Color.Transparent)
-                                        .then(
-                                            if (isOverdue) Modifier.border(1.dp, colors.dangerBorder, RoundedCornerShape(6.dp))
-                                            else Modifier
-                                        )
-                                        .padding(horizontal = if (isOverdue) 6.dp else 2.dp, vertical = 2.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.CalendarToday,
-                                        contentDescription = "Due Date",
-                                        tint = when {
-                                            task.isCompleted -> colors.mutedInk
-                                            isOverdue -> colors.danger
-                                            else -> colors.secondaryInk
-                                        },
-                                        modifier = Modifier.size(11.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Text(
-                                        text = if (isOverdue) "Overdue • $dueDateLabel" else dueDateLabel,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = JetBrainsMonoFontFamily
-                                        ),
-                                        color = when {
-                                            task.isCompleted -> colors.mutedInk
-                                            isOverdue -> colors.danger
-                                            else -> colors.secondaryInk
-                                        },
-                                        fontWeight = if (isOverdue) FontWeight.Bold else FontWeight.Medium,
-                                        fontSize = 10.sp
-                                    )
-                                }
+                                Text(
+                                    text = "·",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.mutedInk,
+                                    fontSize = 11.sp
+                                )
+                                Text(
+                                    text = if (isOverdue) "Overdue $dueDateLabel" else dueDateLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFontFamily
+                                    ),
+                                    color = when {
+                                        task.isCompleted -> colors.mutedInk
+                                        isOverdue -> colors.danger
+                                        isDueToday -> colors.accent
+                                        else -> colors.secondaryInk
+                                    },
+                                    fontWeight = if (isOverdue || isDueToday) FontWeight.SemiBold else FontWeight.Medium,
+                                    fontSize = 10.5.sp
+                                )
                             }
 
                             if (task.reminderAt != null && !task.isCompleted) {
                                 val remTimeText = remember(task.reminderAt) {
                                     SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(task.reminderAt))
                                 }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(colors.accentSoft)
-                                        .border(1.dp, colors.accentBorder, RoundedCornerShape(6.dp))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
+                                Text(
+                                    text = "·",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.mutedInk,
+                                    fontSize = 11.sp
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
                                         imageVector = Icons.Default.NotificationsActive,
                                         contentDescription = "Reminder set",
                                         tint = colors.accent,
-                                        modifier = Modifier.size(10.dp)
+                                        modifier = Modifier.size(11.dp)
                                     )
                                     Spacer(modifier = Modifier.width(3.dp))
                                     Text(
@@ -611,125 +582,243 @@ fun TaskCard(
                                             fontFamily = JetBrainsMonoFontFamily
                                         ),
                                         color = colors.accent,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 10.5.sp
                                     )
                                 }
                             }
 
                             if (task.recurrence != TaskRecurrence.NONE) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(colors.accentSoft)
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
+                                Text(
+                                    text = "·",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.mutedInk,
+                                    fontSize = 11.sp
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
                                         imageVector = Icons.Default.Repeat,
                                         contentDescription = "Recurring",
-                                        tint = colors.accent,
+                                        tint = colors.secondaryInk,
                                         modifier = Modifier.size(11.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Spacer(modifier = Modifier.width(2.dp))
                                     Text(
                                         text = task.recurrence.shortLabel,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = colors.accent,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp
+                                        color = colors.secondaryInk,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 10.5.sp
                                     )
                                 }
                             }
 
                             if (totalSubtasksCount > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(colors.tileBg)
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        text = "$completedSubtasksCount/$totalSubtasksCount",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = JetBrainsMonoFontFamily
-                                        ),
-                                        color = colors.secondaryInk,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
+                                Text(
+                                    text = "·",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.mutedInk,
+                                    fontSize = 11.sp
+                                )
+                                Text(
+                                    text = "$completedSubtasksCount/$totalSubtasksCount steps",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFontFamily
+                                    ),
+                                    color = colors.secondaryInk,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
                             }
                         }
                     }
 
-                    // Action Controls Column / Row
+                    // Compact Action Controls Row
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(top = 4.dp)
                     ) {
                         if (onStartFocus != null && !task.isCompleted) {
-                            Box(
+                            IconButton(
+                                onClick = {
+                                    HapticFeedbackHelper.performSelectionHaptic(view, hapticFeedback)
+                                    onStartFocus()
+                                },
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(colors.accentSoft)
-                                    .border(1.dp, colors.accentBorder, RoundedCornerShape(999.dp))
-                                    .clickable {
-                                        HapticFeedbackHelper.performSelectionHaptic(view, hapticFeedback)
-                                        onStartFocus()
-                                    }
-                                    .padding(horizontal = 9.dp, vertical = 5.dp)
-                                    .testTag("task_focus_button_${task.id}"),
-                                contentAlignment = Alignment.Center
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .testTag("task_focus_button_${task.id}")
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Default.Adjust,
-                                        contentDescription = "Zen Focus Mode",
-                                        tint = colors.accent,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Text(
-                                        text = "Focus",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.accent,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Default.Adjust,
+                                    contentDescription = "Zen Focus Mode",
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
 
-                        IconButton(
-                            onClick = {
-                                HapticFeedbackHelper.performSwipeActionHaptic(view, hapticFeedback)
-                                coroutineScope.launch {
-                                    if (swipeOffsetX.value < -10f) {
-                                        onSwipeOpenChanged?.invoke(false)
-                                        swipeOffsetX.animateTo(0f, spring())
-                                    } else {
-                                        onSwipeOpenChanged?.invoke(true)
-                                        swipeOffsetX.animateTo(
-                                            targetValue = -maxLeftSwipePx,
-                                            animationSpec = spring(
-                                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                                stiffness = Spring.StiffnessMedium
+                        // Anchored Swiss Task Actions Popover (cleanly floats over card without distorting layout)
+                        Box {
+                            IconButton(
+                                onClick = {
+                                    HapticFeedbackHelper.performSelectionHaptic(view, hapticFeedback)
+                                    isActionsMenuOpen = !isActionsMenuOpen
+                                },
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isActionsMenuOpen) colors.accentSoft else Color.Transparent)
+                                    .testTag("task_quick_actions_toggle_${task.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.MoreHoriz,
+                                    contentDescription = "Task Actions",
+                                    tint = if (isActionsMenuOpen) colors.accent else colors.secondaryInk,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+
+                            DropdownMenu(
+                                expanded = isActionsMenuOpen,
+                                onDismissRequest = { isActionsMenuOpen = false },
+                                offset = DpOffset(x = 0.dp, y = 6.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                containerColor = colors.surface,
+                                tonalElevation = 0.dp,
+                                shadowElevation = 8.dp,
+                                border = BorderStroke(1.dp, colors.border),
+                                modifier = Modifier
+                                    .requiredWidth(224.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .testTag("task_card_menu_${task.id}")
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "TASK ACTIONS",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = JetBrainsMonoFontFamily
+                                        ),
+                                        color = colors.secondaryInk,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 1.sp,
+                                        fontSize = 9.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                                    )
+
+                                    if (onRescheduleTask != null) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 2.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            TaskMenuSchedulePill(
+                                                label = "Today",
+                                                icon = Icons.Default.WbSunny,
+                                                isSelected = isDueToday,
+                                                testTag = "inline_swipe_action_today_${task.id}",
+                                                modifier = Modifier.weight(1f),
+                                                onClick = {
+                                                    HapticFeedbackHelper.performSelectionHaptic(view, hapticFeedback)
+                                                    isActionsMenuOpen = false
+                                                    val todayEnd = QuickDateCalculator.getDeadlineTimestamp(QuickDeadlinePreset.TODAY)
+                                                    onRescheduleTask(todayEnd)
+                                                }
                                             )
+                                            TaskMenuSchedulePill(
+                                                label = "Tomorrow",
+                                                icon = Icons.Default.CalendarToday,
+                                                isSelected = isDueTomorrow,
+                                                testTag = "inline_swipe_action_tomorrow_${task.id}",
+                                                modifier = Modifier.weight(1f),
+                                                onClick = {
+                                                    HapticFeedbackHelper.performSelectionHaptic(view, hapticFeedback)
+                                                    isActionsMenuOpen = false
+                                                    val tomorrowEnd = QuickDateCalculator.getDeadlineTimestamp(QuickDeadlinePreset.TOMORROW)
+                                                    onRescheduleTask(tomorrowEnd)
+                                                }
+                                            )
+                                        }
+                                    }
+
+                                    if (onEditTask != null) {
+                                        TaskMenuActionRow(
+                                            label = "Edit Task",
+                                            icon = Icons.Default.Edit,
+                                            iconBg = colors.tileBg,
+                                            iconTint = colors.primaryInk,
+                                            textColor = colors.primaryInk,
+                                            testTag = "inline_swipe_action_edit_${task.id}",
+                                            onClick = {
+                                                HapticFeedbackHelper.performSelectionHaptic(view, hapticFeedback)
+                                                isActionsMenuOpen = false
+                                                onEditTask()
+                                            }
                                         )
                                     }
+
+                                    if (onStartFocus != null && !task.isCompleted) {
+                                        TaskMenuActionRow(
+                                            label = "Zen Focus",
+                                            icon = Icons.Default.Adjust,
+                                            iconBg = colors.tileBg,
+                                            iconTint = colors.primaryInk,
+                                            textColor = colors.primaryInk,
+                                            testTag = "menu_action_focus_${task.id}",
+                                            onClick = {
+                                                HapticFeedbackHelper.performSelectionHaptic(view, hapticFeedback)
+                                                isActionsMenuOpen = false
+                                                onStartFocus()
+                                            }
+                                        )
+                                    }
+
+                                    TaskMenuActionRow(
+                                        label = if (task.isCompleted) "Reopen Task" else "Mark Complete",
+                                        icon = if (task.isCompleted) Icons.Default.Replay else Icons.Default.Check,
+                                        iconBg = colors.tileBg,
+                                        iconTint = colors.primaryInk,
+                                        textColor = colors.primaryInk,
+                                        testTag = "menu_action_toggle_${task.id}",
+                                        onClick = {
+                                            HapticFeedbackHelper.performTaskCompletionHaptic(view, hapticFeedback)
+                                            isActionsMenuOpen = false
+                                            onToggleCompletion()
+                                        }
+                                    )
+
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 4.dp, vertical = 4.dp)
+                                            .height(1.dp)
+                                            .background(colors.border)
+                                    )
+
+                                    TaskMenuActionRow(
+                                        label = "Delete Task",
+                                        icon = Icons.Default.DeleteOutline,
+                                        iconBg = colors.dangerSoft,
+                                        iconTint = colors.danger,
+                                        textColor = colors.danger,
+                                        fontWeight = FontWeight.Bold,
+                                        testTag = "inline_swipe_action_delete_${task.id}",
+                                        onClick = {
+                                            HapticFeedbackHelper.performDeleteHaptic(view, hapticFeedback)
+                                            isActionsMenuOpen = false
+                                            onDeleteTask()
+                                        }
+                                    )
                                 }
-                            },
-                            modifier = Modifier
-                                .size(38.dp)
-                                .testTag("task_quick_actions_toggle_${task.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.MoreHoriz,
-                                contentDescription = "Task Actions",
-                                tint = if (isSlidOpenLeft) colors.accent else colors.secondaryInk,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            }
                         }
 
                         IconButton(
@@ -908,43 +997,99 @@ fun TaskCard(
 }
 
 @Composable
-private fun SwipeActionPill(
+private fun TaskMenuSchedulePill(
     label: String,
-    containerColor: Color,
-    contentColor: Color,
-    borderColor: Color,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    isSelected: Boolean,
     testTag: String,
     onClick: () -> Unit,
-    icon: androidx.compose.ui.graphics.vector.ImageVector? = null
+    modifier: Modifier = Modifier
 ) {
-    Box(
+    val colors = MonoDoThemeTokens.colors
+    Row(
+        modifier = modifier
+            .heightIn(min = 38.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (isSelected) colors.primaryInk else colors.canvas)
+            .border(
+                width = 1.dp,
+                color = if (isSelected) colors.primaryInk else colors.border,
+                shape = RoundedCornerShape(10.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 8.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (isSelected) colors.canvas else colors.secondaryInk,
+            modifier = Modifier.size(13.dp)
+        )
+        Spacer(modifier = Modifier.width(5.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (isSelected) colors.canvas else colors.primaryInk,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 11.sp,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun TaskMenuActionRow(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconBg: Color,
+    iconTint: Color,
+    textColor: Color,
+    testTag: String,
+    onClick: () -> Unit,
+    containerColor: Color = Color.Transparent,
+    fontWeight: FontWeight = FontWeight.SemiBold
+) {
+    Row(
         modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(containerColor)
-            .border(1.dp, borderColor, RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 9.dp)
+            .padding(horizontal = 8.dp, vertical = 8.dp)
             .testTag(testTag),
-        contentAlignment = Alignment.Center
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = contentColor,
-                    modifier = Modifier.size(13.dp)
-                )
-                Spacer(modifier = Modifier.width(3.dp))
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = contentColor,
-                fontWeight = FontWeight.Bold,
-                fontSize = 11.sp
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(iconBg),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = iconTint,
+                modifier = Modifier.size(15.dp)
             )
         }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = textColor,
+            fontWeight = fontWeight,
+            fontSize = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
     }
 }
 

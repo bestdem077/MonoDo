@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.os.PowerManager
 import android.widget.Toast
 import com.example.data.db.AppDatabase
 import com.example.data.model.FocusSessionEntity
@@ -30,6 +31,7 @@ class ReminderBroadcastReceiver : BroadcastReceiver() {
         const val ACTION_POMODORO_FINISHED = "com.example.monodo.ACTION_POMODORO_FINISHED"
         const val ACTION_POMODORO_PAUSE = "com.example.monodo.ACTION_POMODORO_PAUSE"
         const val ACTION_POMODORO_STOP = "com.example.monodo.ACTION_POMODORO_STOP"
+        const val ACTION_TEST_BACKGROUND_ALERT = "com.example.monodo.ACTION_TEST_BACKGROUND_ALERT"
 
         const val EXTRA_TASK_ID = "extra_task_id"
         const val EXTRA_BIRTHDAY_ID = "extra_birthday_id"
@@ -38,20 +40,34 @@ class ReminderBroadcastReceiver : BroadcastReceiver() {
         const val EXTRA_BIRTHDAY_NAME = "extra_birthday_name"
         const val EXTRA_POMODORO_IS_BREAK = "extra_pomodoro_is_break"
         const val EXTRA_POMODORO_DURATION_MIN = "extra_pomodoro_duration_min"
+        const val EXTRA_POMODORO_WORK_NAME = "extra_pomodoro_work_name"
     }
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
         val pendingResult = goAsync()
+        val powerManager = context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val wakeLock = try {
+            powerManager?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MonoDo:AlarmWakeLock")?.apply {
+                setReferenceCounted(false)
+                acquire(10_000L)
+            }
+        } catch (_: Exception) {
+            null
+        }
 
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 when (action) {
+                    ACTION_TEST_BACKGROUND_ALERT -> {
+                        NotificationHelper.showBackgroundTestNotification(context)
+                    }
+
                     ACTION_TASK_REMINDER -> {
                         val taskId = intent.getLongExtra(EXTRA_TASK_ID, -1L)
                         if (taskId > 0L) {
                             val task = AppDatabase.getDatabase(context).taskDao().getTaskById(taskId)
-                            if (task != null && !task.isCompleted) {
+                            if (task != null && !task.isCompleted && task.deletedAt == null) {
                                 NotificationHelper.showTaskReminderNotification(context, task)
                             }
                         }
@@ -123,38 +139,46 @@ class ReminderBroadcastReceiver : BroadcastReceiver() {
                             EXTRA_POMODORO_DURATION_MIN,
                             if (isBreak) persisted.breakMinutes else persisted.focusMinutes
                         )
+                        val workName = intent.getStringExtra(EXTRA_POMODORO_WORK_NAME)
+                            ?.takeIf { it.isNotBlank() }
+                            ?: persisted.activeWorkName
+                        val workId = persisted.activeWorkId.takeIf { it > 0L }
 
                         NotificationHelper.cancelPomodoroOngoingNotification(context)
 
-                        // Log focus session to Room if not already logged by foreground timer
+                        // Log completed Work block to Room (never log breaks!)
                         if (!isBreak && persisted.isRunning && !persisted.sessionCompletedLogged) {
                             val db = AppDatabase.getDatabase(context)
                             db.focusSessionDao().insertSession(
                                 FocusSessionEntity(
                                     durationMinutes = durationMins,
-                                    taskTitle = "Focus Session",
-                                    localEpochDay = LocalDayUtils.toLocalEpochDay()
+                                    taskTitle = workName.ifBlank { "Work Session" },
+                                    localEpochDay = LocalDayUtils.toLocalEpochDay(),
+                                    workStreamId = workId,
+                                    workStreamName = workName
                                 )
                             )
                         }
 
-                        // Switch persisted timer cleanly to next phase (paused, ready to start)
-                        val nextIsBreak = !isBreak
-                        val nextSeconds = (if (nextIsBreak) persisted.breakMinutes else persisted.focusMinutes) * 60
+                        // Reset cleanly to Work mode ready for the user's next block (no forced break)
+                        val nextSeconds = persisted.focusMinutes * 60
                         profileMgr.savePomodoroState(
                             isRunning = false,
-                            isBreak = nextIsBreak,
+                            isBreak = false,
                             focusMinutes = persisted.focusMinutes,
                             breakMinutes = persisted.breakMinutes,
                             endTimeMillis = 0L,
                             remainingSeconds = nextSeconds,
-                            sessionCompletedLogged = true
+                            sessionCompletedLogged = true,
+                            activeWorkId = persisted.activeWorkId,
+                            activeWorkName = workName
                         )
 
                         NotificationHelper.showPomodoroFinishedNotification(
                             context = context,
                             isBreak = isBreak,
-                            durationMinutes = durationMins
+                            durationMinutes = durationMins,
+                            workName = workName
                         )
                     }
 
@@ -199,7 +223,7 @@ class ReminderBroadcastReceiver : BroadcastReceiver() {
                         if (taskId > 0L) {
                             val db = AppDatabase.getDatabase(context)
                             val task = db.taskDao().getTaskById(taskId)
-                            if (task != null && !task.isCompleted) {
+                            if (task != null && !task.isCompleted && task.deletedAt == null) {
                                 db.taskDao().updateTask(
                                     task.copy(
                                         isCompleted = true,
@@ -245,7 +269,7 @@ class ReminderBroadcastReceiver : BroadcastReceiver() {
                             val newTrigger = System.currentTimeMillis() + snoozeMins * 60_000L
                             val db = AppDatabase.getDatabase(context)
                             val task = db.taskDao().getTaskById(taskId)
-                            if (task != null && !task.isCompleted) {
+                            if (task != null && !task.isCompleted && task.deletedAt == null) {
                                 db.taskDao().updateTask(task.copy(reminderAt = newTrigger))
                                 ReminderScheduler.scheduleTaskReminderAt(context, taskId, newTrigger)
                             }
@@ -267,6 +291,13 @@ class ReminderBroadcastReceiver : BroadcastReceiver() {
                     }
                 }
             } finally {
+                try {
+                    if (wakeLock?.isHeld == true) {
+                        wakeLock.release()
+                    }
+                } catch (_: Exception) {
+                    // Ignore release errors
+                }
                 pendingResult.finish()
             }
         }

@@ -7,7 +7,11 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Typeface
 import android.os.Build
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.StyleSpan
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
@@ -17,6 +21,7 @@ import com.example.data.model.BirthdayEntity
 import com.example.data.model.BirthdayWishTemplates
 import com.example.data.model.TaskEntity
 import com.example.data.model.TaskPriority
+import com.example.data.user.UserProfileManager
 import com.example.ui.util.LocalDayUtils
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -34,10 +39,88 @@ object NotificationHelper {
     const val PINNED_TODAY_NOTIFICATION_ID = 1002
     const val POMODORO_ONGOING_NOTIFICATION_ID = 1003
     const val POMODORO_DONE_NOTIFICATION_ID = 1004
+    const val TEST_BACKGROUND_NOTIFICATION_ID = 1005
 
     private const val TASK_NOTIFICATION_ID_BASE = 20000
     private const val BIRTHDAY_PRE_NOTIFICATION_ID_BASE = 80000
     private const val BIRTHDAY_MIDNIGHT_NOTIFICATION_ID_BASE = 140000
+
+    private fun formatCleanTaskLine(
+        task: TaskEntity,
+        includeStatusHint: Boolean
+    ): CharSequence {
+        val ssb = SpannableStringBuilder()
+        val titleStart = ssb.length
+        ssb.append(task.title.trim())
+        ssb.setSpan(
+            StyleSpan(Typeface.BOLD),
+            titleStart,
+            ssb.length,
+            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        )
+
+        val metaParts = mutableListOf<String>()
+        if (includeStatusHint) {
+            when {
+                LocalDayUtils.isOverdue(task.dueDate) -> {
+                    val dueStr = task.dueDate?.let {
+                        SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(it))
+                    }
+                    metaParts.add(if (dueStr != null) "Overdue $dueStr" else "Overdue")
+                }
+                LocalDayUtils.isToday(task.dueDate) -> metaParts.add("Today")
+            }
+        } else if (LocalDayUtils.isOverdue(task.dueDate) && task.dueDate != null) {
+            metaParts.add(SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(task.dueDate)))
+        }
+
+        task.reminderAt?.let { rem ->
+            metaParts.add(SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(rem)))
+        }
+
+        if (task.priority == TaskPriority.HIGH) {
+            metaParts.add("High")
+        }
+
+        if (metaParts.isNotEmpty()) {
+            ssb.append("  —  ")
+            ssb.append(metaParts.joinToString(" · "))
+        }
+        return ssb
+    }
+
+    fun showBackgroundTestNotification(context: Context) {
+        if (!hasNotificationPermission(context)) return
+        ensureChannels(context)
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val openAppIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val contentPi = PendingIntent.getActivity(
+            context,
+            TEST_BACKGROUND_NOTIFICATION_ID,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val timeNow = SimpleDateFormat("h:mm:ss a", Locale.getDefault()).format(Date())
+        val notification = NotificationCompat.Builder(context, CHANNEL_TASK_REMINDERS)
+            .setSmallIcon(R.drawable.ic_monodo_notification)
+            .setColor(0xFF2563EB.toInt())
+            .setContentTitle("Background alerts are active")
+            .setContentText("Delivered on time at $timeNow — your reminders will fire reliably even when MonoDo is closed.")
+            .setSubText("Delivery Check")
+            .setStyle(
+                NotificationCompat.BigTextStyle().bigText(
+                    "Delivered on time at $timeNow — your scheduled tasks, daily briefings, and birthday alerts will fire reliably even when MonoDo is closed."
+                )
+            )
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .setContentIntent(contentPi)
+            .build()
+        nm.notify(TEST_BACKGROUND_NOTIFICATION_ID, notification)
+    }
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -163,16 +246,17 @@ object NotificationHelper {
         val dateText = BirthdayDateCalculator.formatShortDate(birthday.month, birthday.day)
         val agePhrase = if (age != null) " turns $age" else "'s birthday"
 
-        val defaultWish = BirthdayWishTemplates.defaultWishFor(
-            name = birthday.name,
-            relationship = birthday.relationship,
+        val globalDefaultTemplate = UserProfileManager(context).getDefaultBirthdayWishTemplate()
+        val resolvedWish = BirthdayWishTemplates.resolveWishFor(
+            birthday = birthday,
+            globalDefaultTemplate = globalDefaultTemplate,
             turningAge = age
         )
 
         // Action 1: Copy Wish to Clipboard
         val copyIntent = Intent(context, ReminderBroadcastReceiver::class.java).apply {
             action = ReminderBroadcastReceiver.ACTION_COPY_BIRTHDAY_WISH
-            putExtra(ReminderBroadcastReceiver.EXTRA_WISH_TEXT, defaultWish)
+            putExtra(ReminderBroadcastReceiver.EXTRA_WISH_TEXT, resolvedWish)
             putExtra(ReminderBroadcastReceiver.EXTRA_BIRTHDAY_NAME, birthday.name)
         }
         val copyPendingIntent = PendingIntent.getBroadcast(
@@ -185,7 +269,7 @@ object NotificationHelper {
         // Action 2: Share Wish via WhatsApp / SMS / Share Sheet
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, defaultWish)
+            putExtra(Intent.EXTRA_TEXT, resolvedWish)
         }
         val chooserIntent = Intent.createChooser(sendIntent, "Send Birthday Wish").apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
@@ -197,32 +281,39 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val title = if (isMidnightAlert) {
-            "Happy Birthday, ${birthday.name}!"
-        } else if (birthday.hoursBeforeMidnight >= 12) {
-            "Tomorrow's Birthday: ${birthday.name}"
-        } else {
-            "Birthday in ${birthday.hoursBeforeMidnight}h: ${birthday.name}"
+        val title = when {
+            isMidnightAlert -> "Happy Birthday, ${birthday.name}!"
+            birthday.eveReminderHour != null -> "Birthday Tonight: ${birthday.name}"
+            birthday.hoursBeforeMidnight >= 12 -> "Tomorrow's Birthday: ${birthday.name}"
+            else -> "Birthday in ${birthday.hoursBeforeMidnight}h: ${birthday.name}"
         }
 
-        val leadMessage = if (isMidnightAlert) {
-            if (age != null) {
-                "It's 12:00 AM — ${birthday.name} turns $age today ($dateText). Send your wish!"
-            } else {
-                "It's 12:00 AM — it's ${birthday.name}'s birthday today ($dateText). Send your wish!"
+        val leadMessage = when {
+            isMidnightAlert -> {
+                if (age != null) {
+                    "It's 12:00 AM — ${birthday.name} turns $age today ($dateText)."
+                } else {
+                    "It's 12:00 AM — it's ${birthday.name}'s birthday today ($dateText)."
+                }
             }
-        } else if (birthday.hoursBeforeMidnight >= 12) {
-            "${birthday.name}$agePhrase tomorrow ($dateText). Get your wish or gift ready!"
-        } else {
-            "${birthday.name}$agePhrase at 12:00 AM tonight ($dateText) — ${birthday.hoursBeforeMidnight} hours to go!"
+            birthday.eveReminderHour != null -> {
+                "${birthday.name}$agePhrase at 12:00 AM tonight ($dateText). Your wish is ready below."
+            }
+            birthday.hoursBeforeMidnight >= 12 -> {
+                "${birthday.name}$agePhrase tomorrow ($dateText). Get your wish or gift ready!"
+            }
+            else -> {
+                "${birthday.name}$agePhrase at 12:00 AM tonight ($dateText) — ${birthday.hoursBeforeMidnight} hours to go!"
+            }
         }
 
         val bigBody = buildString {
             append(leadMessage)
+            append("\n\nWish: \"$resolvedWish\"")
             if (birthday.note.isNotBlank()) {
                 append("\nNote: ${birthday.note}")
             }
-            append("\n${birthday.relationship} • $dateText")
+            append("\n${birthday.relationship} · $dateText")
         }
 
         val notification = NotificationCompat.Builder(context, CHANNEL_BIRTHDAYS)
@@ -305,16 +396,12 @@ object NotificationHelper {
         }
 
         val inboxStyle = NotificationCompat.InboxStyle().setBigContentTitle(title)
+        val hasMixedSections = overdue.isNotEmpty() && dueToday.isNotEmpty()
         if (focusList.isEmpty()) {
-            inboxStyle.addLine("Tap + Add Task to capture a new priority.")
+            inboxStyle.addLine("Tap New Task to capture your next priority.")
         } else {
             focusList.take(5).forEach { task ->
-                val prefix = when {
-                    LocalDayUtils.isOverdue(task.dueDate) -> "[Overdue] "
-                    LocalDayUtils.isToday(task.dueDate) -> "[Today] "
-                    else -> ""
-                }
-                inboxStyle.addLine("${task.priority.indicatorSymbol} $prefix${task.title}")
+                inboxStyle.addLine(formatCleanTaskLine(task, includeStatusHint = hasMixedSections))
             }
             if (focusList.size > 5) {
                 inboxStyle.setSummaryText("+${focusList.size - 5} more in MonoDo")
@@ -333,7 +420,7 @@ object NotificationHelper {
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(contentPendingIntent)
-            .addAction(0, "+ Add Task", addTaskPendingIntent)
+            .addAction(0, "New Task", addTaskPendingIntent)
             .build()
 
         nm.notify(PINNED_TODAY_NOTIFICATION_ID, notification)
@@ -352,7 +439,8 @@ object NotificationHelper {
         context: Context,
         endTimeMillis: Long,
         isBreak: Boolean,
-        durationMinutes: Int
+        durationMinutes: Int,
+        workName: String = ""
     ) {
         if (!hasNotificationPermission(context)) return
         ensureChannels(context)
@@ -389,15 +477,24 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val title = if (isBreak) "Break Timer • ${durationMinutes}m" else "Focus Session • ${durationMinutes}m"
-        val subtitle = if (isBreak) "Rest & recharge — MonoDo will alert when ready" else "Deep focus in progress — stays running in background"
+        val cleanWork = workName.trim()
+        val title = when {
+            isBreak -> "Break (${durationMinutes}m • Not Counted)"
+            cleanWork.isNotEmpty() -> "$cleanWork • ${durationMinutes}m block"
+            else -> "Work Block • ${durationMinutes}m"
+        }
+        val subtitle = if (isBreak) {
+            "Unlogged rest cue — will not add to work time"
+        } else {
+            "Live work stopwatch running — auto-logs at ${durationMinutes}m"
+        }
 
         val builder = NotificationCompat.Builder(context, CHANNEL_POMODORO_ONGOING)
             .setSmallIcon(R.drawable.ic_monodo_notification)
             .setColor(0xFF2563EB.toInt())
             .setContentTitle(title)
             .setContentText(subtitle)
-            .setSubText(if (isBreak) "Pomodoro Break" else "Pomodoro Focus")
+            .setSubText(if (isBreak) "Unlogged Break" else "Work Tracker")
             .setWhen(endTimeMillis)
             .setShowWhen(true)
             .setUsesChronometer(true)
@@ -422,12 +519,13 @@ object NotificationHelper {
     }
 
     /**
-     * High-priority alert with vibration/sound when Pomodoro Focus or Break completes in background.
+     * High-priority alert with vibration/sound when a Work block or optional unlogged Break completes.
      */
     fun showPomodoroFinishedNotification(
         context: Context,
         isBreak: Boolean,
-        durationMinutes: Int
+        durationMinutes: Int,
+        workName: String = ""
     ) {
         if (!hasNotificationPermission(context)) return
         ensureChannels(context)
@@ -444,15 +542,16 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val title = if (isBreak) {
-            "Break Complete!"
-        } else {
-            "Focus Session Complete (${durationMinutes}m)"
+        val cleanWork = workName.trim()
+        val title = when {
+            isBreak -> "Break Complete"
+            cleanWork.isNotEmpty() -> "$cleanWork Complete (+${durationMinutes}m)"
+            else -> "Work Block Complete (+${durationMinutes}m)"
         }
-        val body = if (isBreak) {
-            "Your ${durationMinutes}-minute recharge break is over. Ready for the next focus block?"
-        } else {
-            "Great work! ${durationMinutes} focused minutes logged to your MonoDo stats. Time for a short break."
+        val body = when {
+            isBreak -> "Your ${durationMinutes}m unlogged break is done. Ready to start the next work block?"
+            cleanWork.isNotEmpty() -> "+${durationMinutes}m logged to $cleanWork. Tap to start your next block when ready."
+            else -> "+${durationMinutes}m logged to your MonoDo Work Tracker. Tap to start your next block."
         }
 
         val notification = NotificationCompat.Builder(context, CHANNEL_POMODORO_DONE)
@@ -460,7 +559,7 @@ object NotificationHelper {
             .setColor(0xFF2563EB.toInt())
             .setContentTitle(title)
             .setContentText(body)
-            .setSubText("Pomodoro Complete")
+            .setSubText(if (isBreak) "Break Done" else "Work Logged")
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
@@ -642,26 +741,31 @@ object NotificationHelper {
 
         todayBirthdays.take(2).forEach { bday ->
             val age = BirthdayDateCalculator.turningAge(bday.month, bday.day, bday.birthYear)
-            val ageSuffix = if (age != null) " (Turns $age)" else ""
-            inboxStyle.addLine("[Birthday Today] ${bday.name}$ageSuffix")
+            val ageSuffix = if (age != null) " · Turns $age" else ""
+            val line = SpannableStringBuilder().apply {
+                val start = length
+                append(bday.name)
+                setSpan(StyleSpan(Typeface.BOLD), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                append("  —  Birthday Today$ageSuffix")
+            }
+            inboxStyle.addLine(line)
         }
         tonightBirthdays.take(2).forEach { bday ->
-            inboxStyle.addLine("[Tonight 12 AM] ${bday.name}'s Birthday")
+            val line = SpannableStringBuilder().apply {
+                val start = length
+                append(bday.name)
+                setSpan(StyleSpan(Typeface.BOLD), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                append("  —  Birthday Tonight at 12 AM")
+            }
+            inboxStyle.addLine(line)
         }
 
+        val hasMixedStatus = overdue.isNotEmpty() && dueToday.isNotEmpty()
         if (activeTasks.isEmpty() && todayBirthdays.isEmpty() && tonightBirthdays.isEmpty()) {
-            inboxStyle.addLine("No pending tasks yet — tap + Add Task to plan your day.")
+            inboxStyle.addLine("No pending tasks yet — tap New Task to plan your day.")
         } else {
             prioritized.take(5).forEach { task ->
-                val tag = when {
-                    LocalDayUtils.isOverdue(task.dueDate) -> "[Overdue] "
-                    LocalDayUtils.isToday(task.dueDate) -> "[Today] "
-                    else -> ""
-                }
-                val timeHint = task.reminderAt?.let {
-                    " (${SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(it))})"
-                } ?: ""
-                inboxStyle.addLine("${task.priority.indicatorSymbol} $tag${task.title}$timeHint")
+                inboxStyle.addLine(formatCleanTaskLine(task, includeStatusHint = hasMixedStatus))
             }
             if (prioritized.size > 5) {
                 inboxStyle.setSummaryText("+${prioritized.size - 5} more in MonoDo")
@@ -680,7 +784,7 @@ object NotificationHelper {
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
             .setContentIntent(contentPendingIntent)
-            .addAction(0, "+ Add Task", addTaskPendingIntent)
+            .addAction(0, "New Task", addTaskPendingIntent)
             .build()
 
         nm.notify(DAILY_BRIEFING_NOTIFICATION_ID, notification)

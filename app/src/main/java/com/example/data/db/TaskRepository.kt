@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.Flow
 
 class TaskRepository(private val taskDao: TaskDao) {
     val allTasks: Flow<List<TaskEntity>> = taskDao.getAllTasks()
+    val deletedTasks: Flow<List<TaskEntity>> = taskDao.getDeletedTasks()
 
     suspend fun getTaskById(id: Long): TaskEntity? = taskDao.getTaskById(id)
 
@@ -13,6 +14,16 @@ class TaskRepository(private val taskDao: TaskDao) {
     suspend fun insertTasks(tasks: List<TaskEntity>) = taskDao.insertTasks(tasks)
 
     suspend fun updateTask(task: TaskEntity) = taskDao.updateTask(task)
+
+    suspend fun softDeleteTask(id: Long, deletedAt: Long) = taskDao.softDeleteTask(id, deletedAt)
+
+    suspend fun restoreTask(id: Long) = taskDao.restoreTask(id)
+
+    suspend fun restoreAllDeletedTasks() = taskDao.restoreAllDeletedTasks()
+
+    suspend fun purgeExpiredDeletedTasks(cutoffMillis: Long) = taskDao.purgeExpiredDeletedTasks(cutoffMillis)
+
+    suspend fun emptyDeletedTasks() = taskDao.emptyDeletedTasks()
 
     suspend fun deleteTask(task: TaskEntity) = taskDao.deleteTask(task)
 

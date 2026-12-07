@@ -28,7 +28,13 @@ data class BirthdayEntity(
     val hoursBeforeMidnight: Int = 3,
     /** Whether to also fire a celebratory notification right at 12:00 AM when the birthday starts */
     val notifyAtMidnight: Boolean = true,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    /** Optional personal birthday wish written by the user for this person */
+    val customWishMessage: String = "",
+    /** Optional exact hour (0..23) on the eve before the birthday (e.g., 23 for 11:30 PM) */
+    val eveReminderHour: Int? = null,
+    /** Optional exact minute (0..59) on the eve before the birthday (e.g., 30 for 11:30 PM) */
+    val eveReminderMinute: Int? = null
 )
 
 object BirthdayDateCalculator {
@@ -83,30 +89,44 @@ object BirthdayDateCalculator {
     }
 
     /**
-     * Computes the exact epoch millis for the next advance reminder
-     * (e.g., 3 hours before 12:00 AM = 9:00 PM on the evening before the birthday).
+     * Computes the exact epoch millis for the next advance eve reminder.
+     * Supports either an exact clock time on the night before the birthday (e.g., 11:30 PM on the 7th
+     * for an 8th birthday) or legacy hoursBeforeMidnight offset (e.g., 3h before 12 AM = 9:00 PM).
      * Always returns a strictly future timestamp (> nowMillis) for AlarmManager.
      */
     fun nextPreReminderTriggerMillis(
         month: Int,
         day: Int,
         hoursBeforeMidnight: Int,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        eveReminderHour: Int? = null,
+        eveReminderMinute: Int? = null
     ): Long {
         val safeHours = hoursBeforeMidnight.coerceIn(1, 48)
         val nowCal = Calendar.getInstance().apply { timeInMillis = nowMillis }
         val currentYear = nowCal.get(Calendar.YEAR)
 
+        fun buildTrigger(year: Int): Calendar {
+            val bdayMidnight = midnightForYear(year, month, day)
+            if (eveReminderHour != null && eveReminderMinute != null) {
+                bdayMidnight.add(Calendar.DAY_OF_YEAR, -1)
+                bdayMidnight.set(Calendar.HOUR_OF_DAY, eveReminderHour.coerceIn(0, 23))
+                bdayMidnight.set(Calendar.MINUTE, eveReminderMinute.coerceIn(0, 59))
+                bdayMidnight.set(Calendar.SECOND, 0)
+                bdayMidnight.set(Calendar.MILLISECOND, 0)
+            } else {
+                bdayMidnight.add(Calendar.HOUR_OF_DAY, -safeHours)
+            }
+            return bdayMidnight
+        }
+
         for (yearOffset in 0..2) {
-            val bdayMidnight = midnightForYear(currentYear + yearOffset, month, day)
-            bdayMidnight.add(Calendar.HOUR_OF_DAY, -safeHours)
-            if (bdayMidnight.timeInMillis > nowMillis) {
-                return bdayMidnight.timeInMillis
+            val trigger = buildTrigger(currentYear + yearOffset)
+            if (trigger.timeInMillis > nowMillis) {
+                return trigger.timeInMillis
             }
         }
-        val fallback = midnightForYear(currentYear + 1, month, day)
-        fallback.add(Calendar.HOUR_OF_DAY, -safeHours)
-        return fallback.timeInMillis
+        return buildTrigger(currentYear + 1).timeInMillis
     }
 
     /**
@@ -154,7 +174,19 @@ object BirthdayDateCalculator {
         return SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(cal.timeInMillis))
     }
 
-    fun formatReminderLeadLabel(hoursBeforeMidnight: Int): String {
+    fun formatReminderLeadLabel(
+        hoursBeforeMidnight: Int,
+        eveReminderHour: Int? = null,
+        eveReminderMinute: Int? = null
+    ): String {
+        if (eveReminderHour != null && eveReminderMinute != null) {
+            val cal = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, eveReminderHour.coerceIn(0, 23))
+                set(Calendar.MINUTE, eveReminderMinute.coerceIn(0, 59))
+            }
+            val formatted = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(cal.timeInMillis))
+            return "Eve $formatted"
+        }
         return when (hoursBeforeMidnight) {
             1 -> "1h before (11 PM)"
             2 -> "2h before (10 PM)"

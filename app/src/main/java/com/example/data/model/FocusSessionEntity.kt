@@ -11,5 +11,7 @@ data class FocusSessionEntity(
     val taskId: Long? = null,
     val taskTitle: String = "",
     val completedAt: Long = System.currentTimeMillis(),
-    val localEpochDay: Long
+    val localEpochDay: Long,
+    val workStreamId: Long? = null,
+    val workStreamName: String = ""
 )

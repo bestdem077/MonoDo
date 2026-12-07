@@ -11,10 +11,10 @@ This document serves as the single source of truth for AI agents and developers 
 - **Android Namespace (`namespace`):** `com.example`
 - **Official Public GitHub Repository:** `https://github.com/bestdem077/MonoDo`
 - **Latest Release API Endpoint:** `https://api.github.com/repos/bestdem077/MonoDo/releases/latest`
-- **Base Version:** `2.1.0` (`baseVersionCode = 10`, auto-incremented on GitHub Actions via `GITHUB_RUN_NUMBER`)
+- **Base Version:** `3.1.0` (`baseVersionCode = 12`, auto-incremented on GitHub Actions via `GITHUB_RUN_NUMBER`)
 - **Creator / Branding:** Created by Vishal D. (Vishal Dhangar)
-- **Platform:** Android (Jetpack Compose, Material 3, Kotlin Coroutines & Flow, Room Database v10)
-- **Core Value Proposition:** 100% offline, privacy-focused minimalist productivity workspace (Tasks, Monthly Calendar, Habits, Birthdays, Notes, Pomodoro, Widgets, Stats) with optional in-app GitHub Release updates.
+- **Platform:** Android (Jetpack Compose, Material 3, Kotlin Coroutines & Flow, Room Database v13)
+- **Core Value Proposition:** 100% offline, privacy-focused minimalist productivity workspace (Tasks, Monthly Calendar, Work Tracker, Habits, Birthdays, Notes, 7-day Trash, Custom PIN Lock, Widgets, Stats) with optional BYOK AI & AssemblyAI Voice Assistant and in-app GitHub Release updates.
 - **Visual Design Identity:** Swiss paper minimalist monochrome aesthetic (Light Paper, Dark Slate, Pure Black AMOLED) elevated with refined **Royal Blue** (`#2563EB`) accents.
 
 ---
@@ -32,10 +32,10 @@ These rules exist to guarantee that every new APK built via GitHub Actions insta
    - **NEVER** modify, delete, or regenerate `debug.keystore`, `debug.keystore.base64`, `signingConfigs` in `app/build.gradle.kts`, or the fixed canonical keystore block in `.github/workflows/build-apk.yml`.
    - Changing the signing certificate causes Android to reject in-place updates with *"App not installed as package conflicts with an existing package"*.
 4. **MONOTONICALLY INCREASING `versionCode`:**
-   - Never lower `baseVersionCode` below `10` (and keep `baseVersionName` strictly above the last published GitHub release so in-development builds never prompt to install older releases).
+   - Never lower `baseVersionCode` below `12` (and keep `baseVersionName` strictly above the last published GitHub release so in-development builds never prompt to install older releases).
    - Preserve the CI `GITHUB_RUN_NUMBER` + `MONODO_RELEASE_TAG` logic in `app/build.gradle.kts` and `.github/workflows/build-apk.yml` so every GitHub Release APK has a strictly higher `versionCode` and matching `BuildConfig.GITHUB_RELEASE_TAG`.
 5. **NON-DESTRUCTIVE ROOM MIGRATIONS ONLY:**
-   - `AppDatabase` is currently **Version 10**.
+   - `AppDatabase` is currently **Version 13**.
    - Whenever modifying or adding Room tables/columns, **ALWAYS** increment the database version and provide an explicit non-destructive `Migration(oldVersion, newVersion)`. **NEVER** enable `fallbackToDestructiveMigration()` — doing so wipes user data on update.
 6. **APP LAUNCHER ICON GUARD:**
    - Do **NOT** modify `ic_launcher*` or `ic_monodo_logo` unless the user explicitly asks to redesign/change the icon.

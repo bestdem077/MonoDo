@@ -13,6 +13,40 @@ data class BirthdayWishOption(
 )
 
 object BirthdayWishTemplates {
+    const val DEFAULT_EVERYONE_TEMPLATE =
+        "Happy Birthday {name}! Wishing you a wonderful year ahead filled with happiness, health, and great memories!"
+
+    fun resolveWishFor(
+        birthday: BirthdayEntity,
+        globalDefaultTemplate: String = "",
+        turningAge: Int? = null
+    ): String {
+        val personal = birthday.customWishMessage.trim()
+        if (personal.isNotEmpty()) {
+            return applyPlaceholders(personal, birthday.name, turningAge)
+        }
+        val global = globalDefaultTemplate.trim()
+        if (global.isNotEmpty()) {
+            return applyPlaceholders(global, birthday.name, turningAge)
+        }
+        return defaultWishFor(
+            name = birthday.name,
+            relationship = birthday.relationship,
+            turningAge = turningAge
+        )
+    }
+
+    fun applyPlaceholders(template: String, name: String, turningAge: Int?): String {
+        val cleanName = name.trim().ifBlank { "there" }
+        var result = template.replace("{name}", cleanName, ignoreCase = true)
+        result = if (turningAge != null) {
+            result.replace("{age}", turningAge.toString(), ignoreCase = true)
+        } else {
+            result.replace("{age}", "", ignoreCase = true)
+        }
+        return result.trim()
+    }
+
     fun defaultWishFor(
         name: String,
         relationship: String = "Friend",

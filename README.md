@@ -1,67 +1,64 @@
-# MonoDo — Minimalist Task & Focus Workspace (v2.0.0)
+# MonoDo — Minimalist Task, Work & AI Workspace (v3.1.0)
 
 <p align="center">
   <b>Crafted with Focus by Vishal Dhangar</b><br>
-  <i>A distraction-free, 100% offline personal task manager, habit tracker, and focus workspace.</i>
+  <i>A distraction-free, offline-first personal task manager, work tracker, habit tracker, and optional BYOK AI & voice workspace.</i>
 </p>
 
 ---
 
-## 🌟 Key Features (v2.0.0 Major Update)
+## 🔒 Permanent Package Identity Lock (DO NOT CHANGE — FOR DEVELOPERS & AI AGENTS)
 
-- **🖤 Swiss Minimalist UI with Royal Blue Accents:** High-contrast paper aesthetic elevated with refined Royal Blue (`#2563EB`) highlights built with Jetpack Compose and Material 3.
-- **👆 Smooth Swipe Gestures (`pointerInput`) & Haptics:** Swipe left-to-right on any task card to complete/reopen with a crisp haptic tick; swipe right-to-left to reveal inline **Today**, **Tomorrow**, and **Delete** quick actions.
-- **⚡ 1-Tap Quick Deadline Chips & Inline Quick-Add Bar:** Instant **`Today`**, **`Tomorrow`**, **`This Weekend`**, and **`Next Week`** chips directly below the task input field in both the Create Task sheet and the inline Quick-Add bar on the Tasks screen.
-- **🔵 Minimalist 7-Day Habit Dot Matrix:** Collapsible daily habit tracker with interactive 7-day completion dots and 1-tap starter habits.
-- **🧘 Zen Focus Mode (Single-Task Fullscreen Canvas):** Long-press any task or tap the `Focus` pill to enter a distraction-free single-task canvas with an integrated timer and interactive subtask checklist.
-- **🗂️ Smart Sorting, Filtering & Custom Categories:** Sort tasks by Priority, Due Date, Creation Date, or Alphabetical, and create custom categories with semantic palette accent dots.
-- **💮 Swiss Ink-Stamp Celebration (`DAY COMPLETE • 100%`):** Subtle geometric ink-stamp badge with spring animation and haptic pulse when all daily tasks are completed.
-- **💾 1-Tap Offline Backup & Restore (`.json`):** Export and import full JSON backups (tasks, notes, habits, custom categories) directly to device storage.
-- **📱 Minimalist Android Home Screen Widget (`MonoDo Today`):** Paper-styled home screen widget showing your top 3 priority tasks with direct checkoff.
-- **📝 Local Notes Workspace:** Complete Room-backed notes manager with title/content search, categories, and pinning.
-- **🚀 Automated Continuous Integration:** Pre-configured GitHub Actions workflow automatically builds, versions, and releases APKs on every `git push`.
+> **CRITICAL RULE:** The following Android package identity is **permanently fixed forever** and **MUST NEVER be changed, renamed, or regenerated** in any future update, refactor, or AI-assisted edit:
+>
+> - **Application ID (`applicationId`):** `com.aistudio.monodo.kxmpzq` *(FIXED FOREVER — DO NOT CHANGE)*
+> - **Android Namespace (`namespace`):** `com.example` *(FIXED FOREVER — DO NOT CHANGE)*
+> - **App Launcher Name (`app_name`):** `MonoDo`
+> - **Signing Keystore:** Keep `debug.keystore.base64`, `signingConfigs` in `app/build.gradle.kts`, and the canonical keystore block in `.github/workflows/build-apk.yml` untouched.
+> - **Database Migrations:** Always increment Room DB version with non-destructive `Migration` blocks (never use `fallbackToDestructiveMigration()`).
+>
+> Changing `applicationId` or the signing key breaks Android in-place updates, installs a duplicate app, and strands existing user data. Always read `AGENTS.md` before modifying Gradle, Manifest, or build files.
 
 ---
 
-## 📲 Download & Install APK
+## Key Features (v3.1.0)
 
-Whenever code is pushed to this repository, a new versioned APK is automatically generated!
-
-### How to get the latest APK:
-1. Go to the **[Releases](../../releases)** tab of this GitHub repository.
-2. Under the latest release, download **`MonoDo-latest.apk`** or the specific version file (e.g. `MonoDo-v2.0.0.X.apk`).
-3. Open the downloaded `.apk` file on your Android device.
-4. If prompted, tap **Settings** and enable **"Allow from this source" / "Install unknown apps"**.
-5. Tap **Install** and launch MonoDo!
+- **Swiss Minimalist UI with Royal Blue Accents:** High-contrast Light Paper, Dark Slate, and Pure Black AMOLED themes crafted with Jetpack Compose and Material 3.
+- **BYOK AI Task Assistant (Settings → AI & Voice):** Bring your own API key for **Google Gemini**, **OpenRouter**, or any **Custom OpenAI-compatible Endpoint** (fetch live models or enter a custom Model ID; 1 active provider at a time). Describe tasks naturally in English, Hindi, or Hinglish to generate structured multi-task checklists with priority, category, due date, exact reminder alarms, recurrence, and subtasks.
+- **AssemblyAI Realtime Voice Dictation:** Stream live 16 kHz microphone audio directly into the New Task AI composer with selectable Speech Models (`AssemblyAI STT 3.7 Realtime`, `AssemblyAI STT 3.7 Realtime Agent`, `Universal 3.6 Pro`), 25 languages including Hindi/Hinglish, and editable transcript review before generation.
+- **Work Tracker (Pomodoro Blocks per Work Stream):** Track cumulative focus blocks (e.g., 25m / 50m custom) per work stream (Research, Scripting, Editing, etc.) with Today, Weekly, and All-Time breakdowns while keeping breaks unlogged.
+- **7-Day Recently Deleted Tasks (Trash):** Accidentally deleted tasks remain recoverable in Settings → **Recently Deleted Tasks** for 7 days before automatic purge.
+- **Custom 4-Digit App Lock PIN & Recovery:** Dedicated on-device salted SHA-256 4-digit PIN lock with random PIN generator and Security Question + Date of Birth recovery.
+- **Doze-Proof Exact Alarms & Clean Notifications:** Reliable background delivery for task reminders, Daily Morning Briefing, optional Pinned Today card, and Birthday eve/midnight wishes.
+- **Notes with Clickable Links & Birthdays Tracker:** Room-backed notes with validated `http/https` link attachments, plus a birthday manager with custom wish templates and exact eve reminder times.
+- **Home Screen Widgets & Offline JSON Backup:** Scrollable Agenda List widget, Focus Glance tile, 1-tap offline `.json` backup/restore (API keys and PIN hashes are excluded for privacy), and in-app GitHub Release updates.
 
 ---
 
-## 🛠️ Tech Stack & Architecture
+## Download & Install APK
+
+Whenever code is pushed to this repository, a new versioned APK is automatically built and published to GitHub Releases.
+
+1. Open the **[Releases](../../releases)** tab of this repository (or use **Settings → App Updates** inside MonoDo).
+2. Download **`MonoDo-latest.apk`** or **`MonoDo-v3.1.0.X.apk`**.
+3. Install directly over your existing MonoDo app — the package ID (`com.aistudio.monodo.kxmpzq`) and signing key stay identical so all your local data is preserved.
+
+---
+
+## Tech Stack & Architecture
 
 - **Platform:** Native Android (API 24 to 36)
-- **Language:** Kotlin
-- **UI Toolkit:** Jetpack Compose + Material Design 3
-- **Local Persistence:** Room Database (v6) + SharedPreferences + Kotlin Coroutines & Flow
-- **Architecture:** Clean MVVM (Model - View - ViewModel)
-- **CI/CD:** GitHub Actions (Automated multi-version APK building and GitHub Releases)
+- **Language:** Kotlin + Jetpack Compose + Material Design 3
+- **Local Persistence:** Room Database (v13, non-destructive migrations) + Device-Private SharedPreferences + Kotlin Coroutines & Flow
+- **Networking (Optional):** OkHttp (in-app GitHub Release updater, user-configured BYOK LLM REST APIs, and AssemblyAI v3 WebSocket streaming)
+- **Architecture:** Clean MVVM (`TaskViewModel`)
+- **CI/CD:** GitHub Actions (`.github/workflows/build-apk.yml`)
 
 ---
 
-## 🤖 GitHub Actions Workflow (`.github/workflows/build-apk.yml`)
-
-The repository includes a ready-to-run GitHub Actions pipeline:
-- **Triggers:** Automatically on every `git push` to `main`/`master`, or any tag (`v*`), or via manual trigger in the Actions tab.
-- **Builds:** Compiles the project using Gradle and outputs signed, ready-to-install `.apk` packages.
-- **Versioning:** Automatically assigns dynamic version tags (e.g., `v2.0.0.1`, `v2.0.0.2`...) based on `versionName = "2.0.0"` in `app/build.gradle.kts` and the GitHub Actions run number.
-- **Releases:** Automatically creates a GitHub Release with direct download links and SHA-256 checksums.
-
----
-
-## 👤 Developer & Credits
+## Developer & Credits
 
 - **Creator & Lead Developer:** **Vishal Dhangar**
-- **Project:** MonoDo Task Manager (`v2.0.0`)
+- **Project:** MonoDo (`v3.1.0`)
+- **Package ID:** `com.aistudio.monodo.kxmpzq`
 - **License:** Open Source
-
----
-*Created with simplicity, speed, and focus.*

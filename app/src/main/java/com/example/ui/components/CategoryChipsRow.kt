@@ -89,30 +89,18 @@ fun CategoryChipsRow(
             val count = categoryCounts[category] ?: 0
 
             val backgroundColor by animateColorAsState(
-                targetValue = when {
-                    isSelected -> colors.primaryInk
-                    style != null -> style.backgroundColor
-                    else -> colors.surface
-                },
+                targetValue = if (isSelected) colors.primaryInk else colors.surface,
                 animationSpec = spring(),
                 label = "chipBg"
             )
 
             val textColor by animateColorAsState(
-                targetValue = when {
-                    isSelected -> colors.canvas
-                    style != null -> style.textColor
-                    else -> colors.secondaryInk
-                },
+                targetValue = if (isSelected) colors.canvas else colors.primaryInk,
                 animationSpec = spring(),
                 label = "chipText"
             )
 
-            val borderColor = when {
-                isSelected -> colors.primaryInk
-                style != null -> style.borderColor
-                else -> colors.border
-            }
+            val borderColor = if (isSelected) colors.primaryInk else colors.border
 
             Box(
                 modifier = Modifier
@@ -134,7 +122,7 @@ fun CategoryChipsRow(
                     if (style != null) {
                         Box(
                             modifier = Modifier
-                                .size(7.dp)
+                                .size(6.dp)
                                 .clip(CircleShape)
                                 .background(if (isSelected) colors.canvas else style.accentColor)
                         )
@@ -145,8 +133,8 @@ fun CategoryChipsRow(
                         text = category,
                         style = MaterialTheme.typography.labelMedium,
                         color = textColor,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                        letterSpacing = 0.2.sp
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        letterSpacing = 0.1.sp
                     )
 
                     if (count > 0) {

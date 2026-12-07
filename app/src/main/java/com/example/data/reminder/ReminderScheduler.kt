@@ -14,6 +14,7 @@ import java.util.Calendar
 
 object ReminderScheduler {
     private const val DAILY_BRIEFING_REQUEST_CODE = 10001
+    private const val TEST_BACKGROUND_ALERT_REQUEST_CODE = 10077
     private const val TASK_ALARM_REQUEST_CODE_BASE = 30000
     private const val BIRTHDAY_PRE_ALARM_REQUEST_CODE_BASE = 90000
     private const val BIRTHDAY_MIDNIGHT_ALARM_REQUEST_CODE_BASE = 150000
@@ -103,11 +104,13 @@ object ReminderScheduler {
     ) {
         if (birthday.id <= 0L) return
 
-        // 1. Pre-birthday eve reminder (e.g. 9:00 PM / 8:00 PM before 12:00 AM)
+        // 1. Pre-birthday eve reminder (exact clock time if set, else hoursBeforeMidnight)
         val preTriggerAt = BirthdayDateCalculator.nextPreReminderTriggerMillis(
             month = birthday.month,
             day = birthday.day,
             hoursBeforeMidnight = birthday.hoursBeforeMidnight,
+            eveReminderHour = birthday.eveReminderHour,
+            eveReminderMinute = birthday.eveReminderMinute,
             nowMillis = nowMillis
         )
         scheduleAlarmSafely(
@@ -145,16 +148,36 @@ object ReminderScheduler {
         context: Context,
         endTimeMillis: Long,
         isBreak: Boolean,
-        durationMinutes: Int
+        durationMinutes: Int,
+        workName: String = ""
     ) {
         if (endTimeMillis <= System.currentTimeMillis()) return
-        val pi = buildPomodoroFinishPendingIntent(context, isBreak, durationMinutes)
+        val pi = buildPomodoroFinishPendingIntent(context, isBreak, durationMinutes, workName)
         scheduleAlarmSafely(context, endTimeMillis, pi)
     }
 
     fun cancelPomodoroFinishAlarm(context: Context) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        alarmManager.cancel(buildPomodoroFinishPendingIntent(context, isBreak = false, durationMinutes = 25))
+        alarmManager.cancel(buildPomodoroFinishPendingIntent(context, isBreak = false, durationMinutes = 25, workName = ""))
+    }
+
+    /**
+     * Schedules a real Doze-exempt test alert in [delaySeconds] seconds so the user can
+     * close MonoDo and verify closed-app background delivery on their device.
+     */
+    fun scheduleTestBackgroundAlert(context: Context, delaySeconds: Int = 10): Long {
+        val triggerAt = System.currentTimeMillis() + delaySeconds.coerceAtLeast(5) * 1000L
+        val intent = Intent(context, ReminderBroadcastReceiver::class.java).apply {
+            action = ReminderBroadcastReceiver.ACTION_TEST_BACKGROUND_ALERT
+        }
+        val pi = PendingIntent.getBroadcast(
+            context,
+            TEST_BACKGROUND_ALERT_REQUEST_CODE,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        scheduleAlarmSafely(context, triggerAt, pi)
+        return triggerAt
     }
 
     /**
@@ -189,12 +212,18 @@ object ReminderScheduler {
             NotificationHelper.updatePinnedTodayNotification(context, activeTasks)
         }
 
-        // Re-arm active Pomodoro countdown if still running
+        // Re-arm active Work / Break timer if still running
         val pomo = profileMgr.getPersistedPomodoroState()
         if (pomo.isRunning && pomo.endTimeMillis > now) {
             val durationMins = if (pomo.isBreak) pomo.breakMinutes else pomo.focusMinutes
-            schedulePomodoroFinishAlarm(context, pomo.endTimeMillis, pomo.isBreak, durationMins)
-            NotificationHelper.showPomodoroOngoingNotification(context, pomo.endTimeMillis, pomo.isBreak, durationMins)
+            schedulePomodoroFinishAlarm(context, pomo.endTimeMillis, pomo.isBreak, durationMins, pomo.activeWorkName)
+            NotificationHelper.showPomodoroOngoingNotification(
+                context,
+                pomo.endTimeMillis,
+                pomo.isBreak,
+                durationMins,
+                pomo.activeWorkName
+            )
         }
 
         if (prefs.isEnabled || tasks.isNotEmpty() || birthdays.isNotEmpty()) {
@@ -205,12 +234,14 @@ object ReminderScheduler {
     private fun buildPomodoroFinishPendingIntent(
         context: Context,
         isBreak: Boolean,
-        durationMinutes: Int
+        durationMinutes: Int,
+        workName: String = ""
     ): PendingIntent {
         val intent = Intent(context, ReminderBroadcastReceiver::class.java).apply {
             action = ReminderBroadcastReceiver.ACTION_POMODORO_FINISHED
             putExtra(ReminderBroadcastReceiver.EXTRA_POMODORO_IS_BREAK, isBreak)
             putExtra(ReminderBroadcastReceiver.EXTRA_POMODORO_DURATION_MIN, durationMinutes)
+            putExtra(ReminderBroadcastReceiver.EXTRA_POMODORO_WORK_NAME, workName)
         }
         return PendingIntent.getBroadcast(
             context,
@@ -226,34 +257,42 @@ object ReminderScheduler {
         pendingIntent: PendingIntent
     ) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val showAppIntent = Intent(context, com.example.MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val showAppPi = PendingIntent.getActivity(
+            context,
+            10002,
+            showAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                if (alarmManager.canScheduleExactAlarms()) {
-                    alarmManager.setExactAndAllowWhileIdle(
-                        AlarmManager.RTC_WAKEUP,
-                        triggerAtMillis,
-                        pendingIntent
-                    )
-                } else {
-                    alarmManager.setAndAllowWhileIdle(
-                        AlarmManager.RTC_WAKEUP,
-                        triggerAtMillis,
-                        pendingIntent
-                    )
-                }
+            val exactAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
+            if (exactAllowed) {
+                // setAlarmClock is Doze-exempt and penetrates OEM battery restrictions even when closed
+                val alarmClockInfo = AlarmManager.AlarmClockInfo(triggerAtMillis, showAppPi)
+                alarmManager.setAlarmClock(alarmClockInfo, pendingIntent)
             } else {
-                alarmManager.setExactAndAllowWhileIdle(
+                alarmManager.setAndAllowWhileIdle(
                     AlarmManager.RTC_WAKEUP,
                     triggerAtMillis,
                     pendingIntent
                 )
             }
         } catch (_: SecurityException) {
-            alarmManager.setAndAllowWhileIdle(
-                AlarmManager.RTC_WAKEUP,
-                triggerAtMillis,
-                pendingIntent
-            )
+            try {
+                alarmManager.setExactAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    triggerAtMillis,
+                    pendingIntent
+                )
+            } catch (_: SecurityException) {
+                alarmManager.setAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    triggerAtMillis,
+                    pendingIntent
+                )
+            }
         }
     }
 

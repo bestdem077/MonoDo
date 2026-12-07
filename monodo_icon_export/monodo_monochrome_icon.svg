@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 24 24">
+  <!-- Exported 1:1 from app/src/main/res/drawable/ic_monodo_notification.xml -->
+  <rect width="24" height="24" rx="5" fill="#131311" />
+  <path fill="#FFFFFF" fill-rule="evenodd" d="M9,4 L18.2,4 L11.4,10.8 L9.3,8.7 L6.9,11.1 L11.4,15.6 L20,7 L20,16 L16,20 L5,20 L5,8 Z M11.4,13.6 L8.8,11 L9.3,10.5 L11.4,12.6 L20.8,3.2 L21.7,4.1 Z" />
+</svg>

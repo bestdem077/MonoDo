@@ -4,9 +4,6 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.os.Build
 import android.widget.Toast
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,10 +30,7 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -53,8 +47,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
@@ -78,7 +70,7 @@ import java.util.Locale
 enum class ToolSubTab(val label: String) {
     NOTES("Notes"),
     BIRTHDAYS("Birthdays"),
-    POMODORO("Focus"),
+    POMODORO("Work"),
     WIDGET("Widgets")
 }
 
@@ -157,7 +149,7 @@ fun MonoDoToolsScreen(
         when (selectedTool) {
             ToolSubTab.NOTES -> MonoDoNotesScreen(viewModel = viewModel)
             ToolSubTab.BIRTHDAYS -> MonoDoBirthdaysScreen(viewModel = viewModel)
-            ToolSubTab.POMODORO -> PomodoroFocusScreen(viewModel = viewModel)
+            ToolSubTab.POMODORO -> MonoDoWorkTrackerScreen(viewModel = viewModel)
             ToolSubTab.WIDGET -> HomeWidgetPreviewScreen(
                 viewModel = viewModel,
                 onQuickAddTask = onQuickAddTask
@@ -830,273 +822,5 @@ private fun FocusGlanceWidgetLivePreview(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun PomodoroFocusScreen(viewModel: TaskViewModel) {
-    val colors = MonoDoThemeTokens.colors
-    val view = LocalView.current
-    val haptic = LocalHapticFeedback.current
-    val pomodoroState by viewModel.pomodoroState.collectAsState()
-    val focusSessions by viewModel.focusSessions.collectAsState()
-
-    val todayFocusMins = remember(focusSessions) { viewModel.getTodayFocusMinutes(focusSessions) }
-    val weeklyFocusMins = remember(focusSessions) { viewModel.getWeeklyFocusMinutes(focusSessions) }
-
-    val progress = if (pomodoroState.totalSeconds > 0) {
-        (pomodoroState.secondsRemaining.toFloat() / pomodoroState.totalSeconds.toFloat()).coerceIn(0f, 1f)
-    } else 0f
-    val animatedProgress by animateFloatAsState(targetValue = progress, label = "pomodoroProgress")
-
-    val minutes = pomodoroState.secondsRemaining / 60
-    val secs = pomodoroState.secondsRemaining % 60
-    val timeFormatted = String.format(Locale.US, "%02d:%02d", minutes, secs)
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 14.dp)
-            .testTag("pomodoro_focus_screen"),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        // Focus / Break Mode Switcher
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(12.dp))
-                .background(colors.surface)
-                .border(1.dp, colors.border, RoundedCornerShape(12.dp))
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            listOf(false to "Focus (${pomodoroState.focusMinutes}m)", true to "Break (${pomodoroState.breakMinutes}m)").forEach { (isBreakMode, label) ->
-                val isSelected = pomodoroState.isBreak == isBreakMode
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (isSelected) colors.accentSoft else Color.Transparent)
-                        .clickable {
-                            HapticFeedbackHelper.performSelectionHaptic(view, haptic)
-                            viewModel.switchPomodoroMode(isBreakMode)
-                        }
-                        .padding(horizontal = 16.dp, vertical = 7.dp)
-                        .testTag(if (isBreakMode) "pomodoro_mode_break" else "pomodoro_mode_focus")
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isSelected) colors.accent else colors.secondaryInk
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(26.dp))
-
-        // Circular Timer Display
-        Box(
-            modifier = Modifier.size(236.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawCircle(
-                    color = colors.border,
-                    style = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Round)
-                )
-                drawArc(
-                    color = if (pomodoroState.isBreak) colors.success else colors.accent,
-                    startAngle = -90f,
-                    sweepAngle = animatedProgress * 360f,
-                    useCenter = false,
-                    style = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Round)
-                )
-            }
-
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = timeFormatted,
-                    style = MaterialTheme.typography.displayMedium.copy(
-                        fontFamily = JetBrainsMonoFontFamily
-                    ),
-                    fontWeight = FontWeight.Black,
-                    color = colors.primaryInk,
-                    letterSpacing = (-1).sp
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = when {
-                        pomodoroState.isRunning && pomodoroState.isBreak -> "ON BREAK"
-                        pomodoroState.isRunning -> "FOCUSING..."
-                        else -> "READY"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (pomodoroState.isRunning) colors.accent else colors.secondaryInk,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        // Duration Adjusters (-5m / +5m when paused)
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val step = if (pomodoroState.isBreak) 1 else 5
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(colors.surface)
-                    .border(1.dp, colors.border, RoundedCornerShape(10.dp))
-                    .clickable(enabled = !pomodoroState.isRunning) {
-                        HapticFeedbackHelper.performSelectionHaptic(view, haptic)
-                        viewModel.adjustPomodoroDuration(-step)
-                    }
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
-            ) {
-                Text(
-                    text = "-${step}m",
-                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFontFamily),
-                    color = if (pomodoroState.isRunning) colors.mutedInk else colors.primaryInk,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(colors.surface)
-                    .border(1.dp, colors.border, RoundedCornerShape(10.dp))
-                    .clickable(enabled = !pomodoroState.isRunning) {
-                        HapticFeedbackHelper.performSelectionHaptic(view, haptic)
-                        viewModel.adjustPomodoroDuration(step)
-                    }
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
-            ) {
-                Text(
-                    text = "+${step}m",
-                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFontFamily),
-                    color = if (pomodoroState.isRunning) colors.mutedInk else colors.primaryInk,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        // Primary Timer Controls
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Button(
-                onClick = {
-                    HapticFeedbackHelper.performSelectionHaptic(view, haptic)
-                    viewModel.togglePomodoro()
-                },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (pomodoroState.isRunning) colors.primaryInk else colors.accent,
-                    contentColor = if (pomodoroState.isRunning) colors.canvas else Color.White
-                ),
-                shape = RoundedCornerShape(24.dp),
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("pomodoro_toggle_button")
-            ) {
-                Icon(
-                    imageVector = if (pomodoroState.isRunning) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = if (pomodoroState.isRunning) "Pause" else "Start"
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = if (pomodoroState.isRunning) "Pause" else "Start Focus",
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            Button(
-                onClick = {
-                    HapticFeedbackHelper.performSelectionHaptic(view, haptic)
-                    viewModel.resetPomodoro()
-                },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.surface,
-                    contentColor = colors.primaryInk
-                ),
-                border = BorderStroke(1.dp, colors.border),
-                shape = RoundedCornerShape(24.dp),
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("pomodoro_reset_button")
-            ) {
-                Icon(imageVector = Icons.Default.Refresh, contentDescription = "Reset")
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Reset", fontWeight = FontWeight.SemiBold)
-            }
-        }
-
-        Spacer(modifier = Modifier.height(28.dp))
-
-        // Logged Focus Summary Pill
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(colors.surface)
-                .border(1.dp, colors.border, RoundedCornerShape(14.dp))
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(colors.accentSoft),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Timer,
-                        contentDescription = null,
-                        tint = colors.accent,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column {
-                    Text(
-                        text = "Deep Focus Logged",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.primaryInk,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Persists across tabs automatically",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.secondaryInk,
-                        fontSize = 10.5.sp
-                    )
-                }
-            }
-
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = "${todayFocusMins}m today",
-                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFontFamily),
-                    color = colors.accent,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "${weeklyFocusMins}m / 7d",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                    color = colors.secondaryInk,
-                    fontSize = 10.sp
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(80.dp))
     }
 }

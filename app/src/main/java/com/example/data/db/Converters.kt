@@ -1,6 +1,7 @@
 package com.example.data.db
 
 import androidx.room.TypeConverter
+import com.example.data.model.NoteLink
 import com.example.data.model.SubTask
 import com.example.data.model.TaskPriority
 import com.squareup.moshi.Moshi
@@ -17,6 +18,9 @@ class Converters {
 
     private val stringListType = Types.newParameterizedType(List::class.java, String::class.java)
     private val stringListAdapter = moshi.adapter<List<String>>(stringListType)
+
+    private val noteLinkListType = Types.newParameterizedType(List::class.java, NoteLink::class.java)
+    private val noteLinkAdapter = moshi.adapter<List<NoteLink>>(noteLinkListType)
 
     @TypeConverter
     fun fromSubTaskList(subtasks: List<SubTask>?): String {
@@ -43,6 +47,21 @@ class Converters {
         if (json.isNullOrBlank()) return emptyList()
         return try {
             stringListAdapter.fromJson(json) ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    @TypeConverter
+    fun fromNoteLinkList(links: List<NoteLink>?): String {
+        return noteLinkAdapter.toJson(links ?: emptyList())
+    }
+
+    @TypeConverter
+    fun toNoteLinkList(json: String?): List<NoteLink> {
+        if (json.isNullOrBlank()) return emptyList()
+        return try {
+            noteLinkAdapter.fromJson(json) ?: emptyList()
         } catch (_: Exception) {
             emptyList()
         }

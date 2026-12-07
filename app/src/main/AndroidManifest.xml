@@ -9,7 +9,10 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <application
         android:allowBackup="true"
@@ -56,6 +59,7 @@
                 <action android:name="com.example.monodo.ACTION_POMODORO_FINISHED" />
                 <action android:name="com.example.monodo.ACTION_POMODORO_PAUSE" />
                 <action android:name="com.example.monodo.ACTION_POMODORO_STOP" />
+                <action android:name="com.example.monodo.ACTION_TEST_BACKGROUND_ALERT" />
             </intent-filter>
         </receiver>
 

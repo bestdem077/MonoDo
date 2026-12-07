@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import android.Manifest
 import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -27,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Cake
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
@@ -80,7 +82,10 @@ fun BirthdayEditorSheet(
         relationship: String,
         note: String,
         hoursBeforeMidnight: Int,
-        notifyAtMidnight: Boolean
+        notifyAtMidnight: Boolean,
+        customWishMessage: String,
+        eveReminderHour: Int?,
+        eveReminderMinute: Int?
     ) -> Unit
 ) {
     val colors = MonoDoThemeTokens.colors
@@ -97,18 +102,46 @@ fun BirthdayEditorSheet(
     var birthYear by remember(birthdayToEdit) { mutableIntStateOf(birthdayToEdit?.birthYear ?: 2000) }
     var relationship by remember(birthdayToEdit) { mutableStateOf(birthdayToEdit?.relationship ?: "Friends") }
     var note by remember(birthdayToEdit) { mutableStateOf(birthdayToEdit?.note ?: "") }
+    var customWishMessage by remember(birthdayToEdit) { mutableStateOf(birthdayToEdit?.customWishMessage ?: "") }
     var hoursBeforeMidnight by remember(birthdayToEdit) { mutableIntStateOf(birthdayToEdit?.hoursBeforeMidnight ?: 3) }
+    var eveReminderHour by remember(birthdayToEdit) {
+        mutableStateOf(
+            birthdayToEdit?.eveReminderHour ?: when (birthdayToEdit?.hoursBeforeMidnight ?: 3) {
+                1 -> 23
+                2 -> 22
+                3 -> 21
+                4 -> 20
+                else -> 21
+            }
+        )
+    }
+    var eveReminderMinute by remember(birthdayToEdit) {
+        mutableStateOf(birthdayToEdit?.eveReminderMinute ?: 0)
+    }
     var notifyAtMidnight by remember(birthdayToEdit) { mutableStateOf(birthdayToEdit?.notifyAtMidnight ?: true) }
     var nameError by remember { mutableStateOf(false) }
 
     val relationships = listOf("Friends", "Family", "Partner", "Work", "Other")
-    val leadPresets = listOf(
-        4 to "4h before (8 PM)",
-        3 to "3h before (9 PM)",
-        2 to "2h before (10 PM)",
-        1 to "1h before (11 PM)",
-        15 to "Day before (9 AM)"
+    val eveTimePresets = listOf(
+        Triple(23, 30, "11:30 PM"),
+        Triple(23, 0, "11:00 PM"),
+        Triple(22, 0, "10:00 PM"),
+        Triple(21, 0, "9:00 PM"),
+        Triple(20, 0, "8:00 PM")
     )
+
+    val openEveTimePicker = {
+        TimePickerDialog(
+            context,
+            { _, pickedHour, pickedMinute ->
+                eveReminderHour = pickedHour
+                eveReminderMinute = pickedMinute
+            },
+            eveReminderHour ?: 23,
+            eveReminderMinute ?: 30,
+            false
+        ).show()
+    }
 
     val commitSave = {
         onSave(
@@ -119,7 +152,10 @@ fun BirthdayEditorSheet(
             relationship,
             note.trim(),
             hoursBeforeMidnight,
-            notifyAtMidnight
+            notifyAtMidnight,
+            customWishMessage.trim(),
+            eveReminderHour,
+            eveReminderMinute
         )
         onDismiss()
     }
@@ -426,23 +462,47 @@ fun BirthdayEditorSheet(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Advance Eve Reminder Lead Time
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.NotificationsActive,
-                    contentDescription = null,
-                    tint = colors.accent,
-                    modifier = Modifier.size(14.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
+            // Exact Eve Reminder Time (Night before birthday)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.NotificationsActive,
+                        contentDescription = null,
+                        tint = colors.accent,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "EVE ALERT TIME (NIGHT BEFORE)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.secondaryInk,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
+                    )
+                }
+
                 Text(
-                    text = "ADVANCE REMINDER (BEFORE 12:00 AM)",
+                    text = BirthdayDateCalculator.formatReminderLeadLabel(
+                        hoursBeforeMidnight = hoursBeforeMidnight,
+                        eveReminderHour = eveReminderHour,
+                        eveReminderMinute = eveReminderMinute
+                    ),
                     style = MaterialTheme.typography.labelSmall,
-                    color = colors.secondaryInk,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.8.sp
+                    color = colors.accent,
+                    fontWeight = FontWeight.Bold
                 )
             }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Fires the evening before (e.g., 7th night at 11:30 PM for an 8th birthday)",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.secondaryInk,
+                fontSize = 10.5.sp
+            )
             Spacer(modifier = Modifier.height(8.dp))
 
             Row(
@@ -451,31 +511,76 @@ fun BirthdayEditorSheet(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                leadPresets.forEach { (hours, label) ->
-                    val isSelected = hoursBeforeMidnight == hours
+                val isPresetMatched = eveTimePresets.any { (h, m, _) ->
+                    eveReminderHour == h && eveReminderMinute == m
+                }
+                eveTimePresets.forEach { (h, m, label) ->
+                    val isSelected = eveReminderHour == h && eveReminderMinute == m
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (isSelected) colors.accentSoft else colors.canvas)
+                            .background(if (isSelected) colors.primaryInk else colors.canvas)
                             .border(
                                 1.dp,
-                                if (isSelected) colors.accent else colors.border,
+                                if (isSelected) colors.primaryInk else colors.border,
                                 RoundedCornerShape(10.dp)
                             )
                             .clickable {
                                 HapticFeedbackHelper.performSelectionHaptic(view, haptic)
-                                hoursBeforeMidnight = hours
+                                eveReminderHour = h
+                                eveReminderMinute = m
+                                hoursBeforeMidnight = (24 - h).coerceIn(1, 15)
                             }
                             .padding(horizontal = 12.dp, vertical = 8.dp)
-                            .testTag("birthday_lead_${hours}h")
+                            .testTag("birthday_eve_${h}_${m}")
                     ) {
                         Text(
                             text = label,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (isSelected) colors.accent else colors.primaryInk,
+                            color = if (isSelected) colors.canvas else colors.primaryInk,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                         )
                     }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (!isPresetMatched && eveReminderHour != null) colors.accentSoft else colors.canvas)
+                        .border(
+                            1.dp,
+                            if (!isPresetMatched && eveReminderHour != null) colors.accent else colors.border,
+                            RoundedCornerShape(10.dp)
+                        )
+                        .clickable {
+                            HapticFeedbackHelper.performSelectionHaptic(view, haptic)
+                            openEveTimePicker()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("birthday_eve_custom_time"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AccessTime,
+                        contentDescription = "Pick custom eve time",
+                        tint = colors.accent,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = if (!isPresetMatched && eveReminderHour != null) {
+                            BirthdayDateCalculator.formatReminderLeadLabel(
+                                hoursBeforeMidnight,
+                                eveReminderHour,
+                                eveReminderMinute
+                            ).removePrefix("Eve ")
+                        } else {
+                            "Custom"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.accent,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
 
@@ -516,6 +621,59 @@ fun BirthdayEditorSheet(
                         uncheckedThumbColor = colors.secondaryInk,
                         uncheckedTrackColor = colors.tileBg
                     )
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Optional Personal Birthday Wish Message
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "PERSONAL WISH MESSAGE (OPTIONAL)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.secondaryInk,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp
+                )
+                Text(
+                    text = "+ {name}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.accent,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(colors.accentSoft)
+                        .clickable {
+                            customWishMessage = if (customWishMessage.isBlank()) {
+                                "Happy Birthday {name}! "
+                            } else {
+                                "$customWishMessage {name}"
+                            }
+                        }
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.canvas)
+                    .border(1.dp, colors.border, RoundedCornerShape(12.dp))
+                    .padding(12.dp)
+            ) {
+                CompactFormTextField(
+                    value = customWishMessage,
+                    onValueChange = { customWishMessage = it },
+                    placeholder = "Leave blank to use your default \"Everyone\" wish from Settings...",
+                    singleLine = false,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("birthday_custom_wish_input")
                 )
             }
 

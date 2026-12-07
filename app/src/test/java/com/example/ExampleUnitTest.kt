@@ -1,20 +1,39 @@
 package com.example
 
+import com.example.data.ai.AiAssistantSettings
+import com.example.data.ai.AiCatalog
+import com.example.data.ai.AiEndpointValidator
+import com.example.data.ai.AiProviderType
+import com.example.data.ai.AiTaskJsonParser
+import com.example.data.ai.AiTaskPromptBuilder
+import com.example.data.ai.AssemblyAiConfig
+import com.example.data.ai.AssemblyAiStreamingClient
+import com.example.data.ai.ProviderCredentialConfig
 import com.example.data.model.BirthdayDateCalculator
+import com.example.data.model.BirthdayEntity
 import com.example.data.model.BirthdayWishTemplates
 import com.example.data.model.DefaultRoutineTemplates
+import com.example.data.model.FocusSessionEntity
+import com.example.data.model.NoteLinkValidator
 import com.example.data.model.TaskPriority
 import com.example.data.model.TaskRecurrence
+import com.example.data.model.TaskTrashRetention
 import com.example.data.model.WishCategory
+import com.example.data.model.WorkAnalyticsCalculator
+import com.example.data.model.WorkStreamEntity
+import com.example.data.model.WorkTimeframe
 import com.example.data.reminder.ReminderScheduler
 import com.example.data.update.AppUpdateManager
 import com.example.data.update.VersionComparator
 import com.example.data.user.AppThemeMode
+import com.example.data.user.PinSecurityHelper
 import com.example.ui.components.QuickDateCalculator
 import com.example.ui.components.QuickDeadlinePreset
 import com.example.ui.util.LocalDayUtils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Calendar
@@ -240,5 +259,286 @@ class ExampleUnitTest {
         assertTrue(cleaned.contains("Added in-app GitHub updater"))
         assertTrue(cleaned.contains("Improved birthday notifications"))
         assertFalse(cleaned.contains("SHA-256"))
+    }
+
+    @Test
+    fun `work analytics calculator aggregates cumulative 25m blocks per work across today week and all time`() {
+        val today = 20_500L
+        val research = WorkStreamEntity(id = 1L, name = "Research", colorHex = "#2563EB", defaultBlockMinutes = 25)
+        val scripting = WorkStreamEntity(id = 2L, name = "Scripting", colorHex = "#059669", defaultBlockMinutes = 25)
+        val editing = WorkStreamEntity(id = 3L, name = "Editing", colorHex = "#DC2626", defaultBlockMinutes = 50)
+        val streams = listOf(research, scripting, editing)
+
+        val sessions = listOf(
+            // Two 25m Research blocks today -> 50m cumulative (break time not logged!)
+            FocusSessionEntity(id = 1, durationMinutes = 25, completedAt = 1000L, localEpochDay = today, workStreamId = 1L, workStreamName = "Research"),
+            FocusSessionEntity(id = 2, durationMinutes = 25, completedAt = 2000L, localEpochDay = today, workStreamId = 1L, workStreamName = "Research"),
+            // One 25m Scripting block today -> 25m
+            FocusSessionEntity(id = 3, durationMinutes = 25, completedAt = 3000L, localEpochDay = today, workStreamId = 2L, workStreamName = "Scripting"),
+            // One 50m Editing block 3 days ago (within 7-day window)
+            FocusSessionEntity(id = 4, durationMinutes = 50, completedAt = 500L, localEpochDay = today - 3L, workStreamId = 3L, workStreamName = "Editing"),
+            // One 60m Research block 15 days ago (All-Time only)
+            FocusSessionEntity(id = 5, durationMinutes = 60, completedAt = 100L, localEpochDay = today - 15L, workStreamId = 1L, workStreamName = "Research")
+        )
+
+        val todaySummary = WorkAnalyticsCalculator.computeSummary(streams, sessions, WorkTimeframe.TODAY, today)
+        assertEquals(75, todaySummary.totalMinutes)
+        assertEquals(3, todaySummary.totalBlocks)
+        assertEquals("Research", todaySummary.items[0].name)
+        assertEquals(50, todaySummary.items[0].totalMinutes)
+        assertEquals(2, todaySummary.items[0].blockCount)
+        assertEquals("Scripting", todaySummary.items[1].name)
+        assertEquals(25, todaySummary.items[1].totalMinutes)
+
+        val weekSummary = WorkAnalyticsCalculator.computeSummary(streams, sessions, WorkTimeframe.WEEK, today)
+        assertEquals(125, weekSummary.totalMinutes)
+        assertEquals(4, weekSummary.totalBlocks)
+        assertEquals(3, weekSummary.items.size)
+
+        val allTimeSummary = WorkAnalyticsCalculator.computeSummary(streams, sessions, WorkTimeframe.ALL_TIME, today)
+        assertEquals(185, allTimeSummary.totalMinutes)
+        assertEquals(5, allTimeSummary.totalBlocks)
+        assertEquals("Research", allTimeSummary.items[0].name)
+        assertEquals(110, allTimeSummary.items[0].totalMinutes)
+
+        assertEquals("25m", WorkAnalyticsCalculator.formatDuration(25))
+        assertEquals("1h 15m", WorkAnalyticsCalculator.formatDuration(75))
+        assertEquals("2h", WorkAnalyticsCalculator.formatDuration(120))
+        assertEquals("00:00", WorkAnalyticsCalculator.formatClock(0))
+        assertEquals("25:00", WorkAnalyticsCalculator.formatClock(1500))
+    }
+
+    @Test
+    fun `pin security helper hashes with unique salt verifies constant-time and generates strong 4-digit PINs`() {
+        val saltA = PinSecurityHelper.generateSalt()
+        val saltB = PinSecurityHelper.generateSalt()
+        assertEquals(32, saltA.length)
+        assertNotEquals(saltA, saltB)
+
+        val hashA = PinSecurityHelper.hashSecret("4829", saltA)
+        val hashA2 = PinSecurityHelper.hashSecret("4829", saltA)
+        val hashB = PinSecurityHelper.hashSecret("4829", saltB)
+        val hashWrong = PinSecurityHelper.hashSecret("4828", saltA)
+
+        assertTrue(PinSecurityHelper.constantTimeEquals(hashA, hashA2))
+        assertFalse(PinSecurityHelper.constantTimeEquals(hashA, hashB))
+        assertFalse(PinSecurityHelper.constantTimeEquals(hashA, hashWrong))
+
+        assertTrue(PinSecurityHelper.isValidFourDigitPin("0492"))
+        assertFalse(PinSecurityHelper.isValidFourDigitPin("123"))
+        assertFalse(PinSecurityHelper.isValidFourDigitPin("12a4"))
+
+        repeat(20) {
+            val generated = PinSecurityHelper.generateRandomFourDigitPin()
+            assertTrue(PinSecurityHelper.isValidFourDigitPin(generated))
+            assertNotEquals("0000", generated)
+            assertNotEquals("1234", generated)
+        }
+
+        assertEquals(
+            "jaipur",
+            PinSecurityHelper.normalizeRecoveryAnswer("  JAIPUR  ")
+        )
+        assertEquals(
+            "may 14 2001",
+            PinSecurityHelper.normalizeDobToken("  May 14,  2001 ")
+        )
+    }
+
+    @Test
+    fun `note link validator accepts http and https and rejects unsafe schemes`() {
+        assertEquals("https://github.com/bestdem077/MonoDo", NoteLinkValidator.normalizeAndValidate("github.com/bestdem077/MonoDo"))
+        assertEquals("https://example.com/docs?q=1", NoteLinkValidator.normalizeAndValidate("https://example.com/docs?q=1"))
+        assertEquals("http://example.org/test", NoteLinkValidator.normalizeAndValidate("http://example.org/test"))
+
+        assertNull(NoteLinkValidator.normalizeAndValidate("javascript:alert(1)"))
+        assertNull(NoteLinkValidator.normalizeAndValidate("file:///etc/passwd"))
+        assertNull(NoteLinkValidator.normalizeAndValidate("content://com.example/secret"))
+        assertNull(NoteLinkValidator.normalizeAndValidate("intent://scan/#Intent;end"))
+        assertNull(NoteLinkValidator.normalizeAndValidate("data:text/html,hello"))
+        assertNull(NoteLinkValidator.normalizeAndValidate("not a url"))
+        assertEquals("github.com", NoteLinkValidator.displayHost("https://www.github.com/bestdem077/MonoDo"))
+    }
+
+    @Test
+    fun `birthday exact eve clock time and custom wish precedence work accurately`() {
+        // Dec 8 birthday with exact eve alert at 11:30 PM -> must fire on Dec 7 at 23:30!
+        val afternoonDec7 = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 7, 15, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val eveTrigger = BirthdayDateCalculator.nextPreReminderTriggerMillis(
+            month = 12,
+            day = 8,
+            hoursBeforeMidnight = 3,
+            nowMillis = afternoonDec7,
+            eveReminderHour = 23,
+            eveReminderMinute = 30
+        )
+        val cal = Calendar.getInstance().apply { timeInMillis = eveTrigger }
+        assertEquals(2026, cal.get(Calendar.YEAR))
+        assertEquals(Calendar.DECEMBER, cal.get(Calendar.MONTH))
+        assertEquals(7, cal.get(Calendar.DAY_OF_MONTH))
+        assertEquals(23, cal.get(Calendar.HOUR_OF_DAY))
+        assertEquals(30, cal.get(Calendar.MINUTE))
+
+        // Wish resolution precedence: personal custom wish > global default template > built-in fallback
+        val bdayWithCustom = BirthdayEntity(
+            name = "Aarav",
+            month = 12,
+            day = 8,
+            customWishMessage = "Cheers {name} on turning {age}!"
+        )
+        assertEquals(
+            "Cheers Aarav on turning 25!",
+            BirthdayWishTemplates.resolveWishFor(bdayWithCustom, "Default {name}", 25)
+        )
+
+        val bdayUsingGlobal = BirthdayEntity(
+            name = "Priya",
+            month = 12,
+            day = 8,
+            customWishMessage = ""
+        )
+        assertEquals(
+            "Have a lovely day, Priya!",
+            BirthdayWishTemplates.resolveWishFor(bdayUsingGlobal, "Have a lovely day, {name}!", 22)
+        )
+    }
+
+    @Test
+    fun `task trash retention keeps deleted tasks for 7 days and expires after 7 days`() {
+        val now = 1_800_000_000_000L
+        val day = TaskTrashRetention.DAY_MILLIS
+
+        // Just deleted -> within retention, 7 days left
+        assertTrue(TaskTrashRetention.isWithinRetention(now, now))
+        assertEquals(7, TaskTrashRetention.daysRemaining(now, now))
+
+        // Deleted 3 days ago -> within retention, 4 days left
+        val threeDaysAgo = now - (3 * day)
+        assertTrue(TaskTrashRetention.isWithinRetention(threeDaysAgo, now))
+        assertEquals(4, TaskTrashRetention.daysRemaining(threeDaysAgo, now))
+
+        // Deleted 6.5 days ago -> still within retention, 1 day left
+        val sixAndHalfDaysAgo = now - (6 * day) - (day / 2)
+        assertTrue(TaskTrashRetention.isWithinRetention(sixAndHalfDaysAgo, now))
+        assertEquals(1, TaskTrashRetention.daysRemaining(sixAndHalfDaysAgo, now))
+
+        // Deleted 7 days + 1ms ago -> expired, 0 days left
+        val expired = now - (7 * day) - 1L
+        assertFalse(TaskTrashRetention.isWithinRetention(expired, now))
+        assertEquals(0, TaskTrashRetention.daysRemaining(expired, now))
+
+        // Active task (deletedAt == null) -> not in trash
+        assertFalse(TaskTrashRetention.isWithinRetention(null, now))
+    }
+
+    @Test
+    fun `ai endpoint validator enforces https for remote hosts allows local lan strips suffixes and redacts secrets`() {
+        assertEquals(
+            "https://api.openai.com/v1",
+            AiEndpointValidator.normalizeBaseUrl("https://api.openai.com/v1/chat/completions")
+        )
+        assertEquals(
+            "https://api.groq.com/openai/v1",
+            AiEndpointValidator.normalizeBaseUrl("api.groq.com/openai/v1/models/")
+        )
+        assertEquals(
+            "http://localhost:11434/v1",
+            AiEndpointValidator.normalizeBaseUrl("http://localhost:11434/v1/")
+        )
+        assertEquals(
+            "http://192.168.1.42:1234/v1",
+            AiEndpointValidator.normalizeBaseUrl("http://192.168.1.42:1234/v1/chat/completions")
+        )
+
+        // Unsafe remote HTTP & dangerous schemes must be rejected
+        assertNull(AiEndpointValidator.normalizeBaseUrl("http://api.example.com/v1"))
+        assertNull(AiEndpointValidator.normalizeBaseUrl("javascript:alert(1)"))
+        assertNull(AiEndpointValidator.normalizeBaseUrl("file:///etc/passwd"))
+        assertNull(AiEndpointValidator.normalizeBaseUrl("ftp://files.example.com"))
+
+        // Secret redaction
+        val fakeKey = "test-secret-token-998877"
+        val redacted = AiEndpointValidator.redactSecrets("Auth failed for key $fakeKey", listOf(fakeKey))
+        assertFalse(redacted.contains(fakeKey))
+        assertTrue(redacted.contains("[REDACTED]"))
+    }
+
+    @Test
+    fun `ai assistant settings keeps 3 independent providers with one active provider at a time`() {
+        val settings = AiAssistantSettings(
+            activeProvider = AiProviderType.OPENROUTER,
+            gemini = ProviderCredentialConfig(apiKey = "fake-gem-key", modelId = "gemini-2.5-flash"),
+            openRouter = ProviderCredentialConfig(apiKey = "fake-or-key", modelId = "openai/gpt-4o-mini"),
+            custom = ProviderCredentialConfig(apiKey = "", modelId = "llama3", baseUrl = "http://localhost:11434/v1")
+        )
+        assertTrue(settings.isProviderConfigured(AiProviderType.GEMINI))
+        assertTrue(settings.isProviderConfigured(AiProviderType.OPENROUTER))
+        assertTrue(settings.isProviderConfigured(AiProviderType.CUSTOM))
+        assertTrue(settings.isActiveProviderReady())
+        assertEquals("openai/gpt-4o-mini", settings.configFor(settings.activeProvider).modelId)
+    }
+
+    @Test
+    fun `assemblyai streaming url builder encodes speech model language detection and hinglish prompt`() {
+        val hiConfig = AssemblyAiConfig(
+            apiKey = "placeholder-user-key",
+            speechModel = "assemblyai-stt-3-7-realtime",
+            languageCode = "hi",
+            prompt = AiCatalog.DEFAULT_HINGLISH_PROMPT
+        )
+        val hiUrl = AssemblyAiStreamingClient.buildStreamingUrl(hiConfig)
+        assertTrue(hiUrl.startsWith("wss://streaming.assemblyai.com/v3/ws?"))
+        assertTrue(hiUrl.contains("sample_rate=16000"))
+        assertTrue(hiUrl.contains("speech_model=assemblyai-stt-3-7-realtime"))
+        assertTrue(hiUrl.contains("language_code=hi"))
+        assertTrue(hiUrl.contains("prompt=Hindi%20to%20hinglish%20roman%20script"))
+        assertFalse(hiUrl.contains("placeholder-user-key"))
+
+        val autoConfig = AssemblyAiConfig(
+            apiKey = "placeholder-user-key",
+            speechModel = "universal-3-6-pro",
+            languageCode = "auto",
+            prompt = ""
+        )
+        val autoUrl = AssemblyAiStreamingClient.buildStreamingUrl(autoConfig)
+        assertTrue(autoUrl.contains("speech_model=universal-3-6-pro"))
+        assertTrue(autoUrl.contains("language_detection=true"))
+        assertFalse(autoUrl.contains("language_code="))
+        assertFalse(autoUrl.contains("prompt="))
+    }
+
+    @Test
+    fun `ai task prompt builder injects local date categories and strict json schema`() {
+        val sampleNow = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 7, 14, 30, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val prompt = AiTaskPromptBuilder.buildSystemPrompt(
+            availableCategories = listOf("Work", "YouTube", "Personal"),
+            nowMillis = sampleNow
+        )
+        assertTrue(prompt.contains("2026-12-07"))
+        assertTrue(prompt.contains("14:30"))
+        assertTrue(prompt.contains("YouTube"))
+        assertTrue(prompt.contains("\"tasks\""))
+        assertTrue(prompt.contains("\"reminderTime\""))
+        assertTrue(prompt.contains("\"subtasks\""))
+    }
+
+    @Test
+    fun `ai task date parser parses valid local dates and rejects impossible calendar dates`() {
+        val validDue = AiTaskJsonParser.parseLocalDateEndOfDayMillis("2026-12-07")
+        val validRem = AiTaskJsonParser.parseLocalDateTimeMillis("2026-12-07T18:30")
+        assertTrue(validDue != null && validDue > 0L)
+        assertTrue(validRem != null && validRem > 0L)
+
+        // Impossible calendar dates must return null instead of rolling over into March
+        assertNull(AiTaskJsonParser.parseLocalDateEndOfDayMillis("2026-02-31"))
+        assertNull(AiTaskJsonParser.parseLocalDateTimeMillis("2026-02-30T10:00"))
+        assertNull(AiTaskJsonParser.parseLocalDateTimeMillis("2026-13-01T25:99"))
     }
 }

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 96 96">
+  <!-- Exported 1:1 from app/src/main/res/drawable/ic_monodo_logo.xml -->
+  <!-- Obsidian Dark rounded emblem container -->
+  <path fill="#131311" d="M24,4 L72,4 C83.05,4 92,12.95 92,24 L92,72 C92,83.05 83.05,92 72,92 L24,92 C12.95,92 4,83.05 4,72 L4,24 C4,12.95 12.95,4 24,4 Z" />
+  <!-- Warm Swiss folded paper card -->
+  <path fill="#FAF9F6" d="M34,24 L72,24 L72,62 L62,72 L24,72 L24,34 Z" />
+  <!-- Top-left subtle paper fold -->
+  <path fill="#E5E2DC" d="M24,34 L34,34 L34,24 Z" />
+  <path fill="#FFFFFF" d="M24,34 L34,24 L34,34 Z" />
+  <!-- Bottom-right subtle paper fold -->
+  <path fill="#D9D5CE" d="M62,72 L62,62 L72,62 Z" />
+  <!-- Carved obsidian channel around checkmark -->
+  <path fill="#131311" d="M33,49 L41,41 L49,49 L78,20 L83,25 L49,59 Z" />
+  <!-- Royal Blue accent checkmark -->
+  <path fill="#2563EB" d="M37,49 L41,45 L49,53 L78,24 L80.5,26.5 L49,58 Z" />
+</svg>

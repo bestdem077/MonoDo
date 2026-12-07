@@ -43,6 +43,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.model.TaskEntity
 import com.example.data.reminder.ReminderPreferences
 import com.example.data.reminder.ReminderScheduler
+import com.example.ui.components.AiSettingsSheet
 import com.example.ui.components.AppUpdateModalSheet
 import com.example.ui.components.CreateTaskSheet
 import com.example.ui.components.MonoDoBottomBar
@@ -69,14 +70,23 @@ fun MonoDoHomeScreen(
     val pomodoroState by viewModel.pomodoroState.collectAsState()
     val appUpdateState by viewModel.appUpdateState.collectAsState()
     val isUpdateSheetVisible by viewModel.isUpdateSheetVisible.collectAsState()
+    val aiSettings by viewModel.aiSettings.collectAsState()
+    val aiPromptText by viewModel.aiPromptText.collectAsState()
+    val aiGenerationState by viewModel.aiGenerationState.collectAsState()
+    val voiceDictationState by viewModel.voiceDictationState.collectAsState()
+    val fetchedModelsByProvider by viewModel.fetchedModelsByProvider.collectAsState()
+    val isFetchingModels by viewModel.isFetchingModels.collectAsState()
+    val aiConnectionStatus by viewModel.aiConnectionStatus.collectAsState()
 
     var currentTab by remember { mutableStateOf(NavigationTab.TASKS) }
     var selectedToolTab by remember { mutableStateOf(ToolSubTab.NOTES) }
     var isCreateTaskSheetOpen by remember { mutableStateOf(false) }
     var editingTask by remember { mutableStateOf<TaskEntity?>(null) }
     var preselectedDueDate by remember { mutableStateOf<Long?>(null) }
+    var quickAiSettingsTab by remember { mutableStateOf<Int?>(null) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val updateSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val quickAiSettingsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val snackbarHostState = remember { SnackbarHostState() }
 
     val zenActiveTask by viewModel.zenActiveTask.collectAsState()
@@ -337,7 +347,53 @@ fun MonoDoHomeScreen(
                         recurrence = recurrence,
                         reminderAt = reminderAt
                     )
+                },
+                aiSettings = aiSettings,
+                aiPromptText = aiPromptText,
+                aiGenerationState = aiGenerationState,
+                voiceDictationState = voiceDictationState,
+                onAiPromptChange = { viewModel.updateAiPromptText(it) },
+                onStartVoiceDictation = { viewModel.startVoiceDictation() },
+                onStopVoiceDictation = { viewModel.stopVoiceDictation() },
+                onClearVoiceError = { viewModel.clearVoiceDictationError() },
+                onGenerateTasksWithAi = { viewModel.generateTasksWithAi() },
+                onToggleAiDraft = { viewModel.toggleAiDraftSelection(it) },
+                onRemoveAiDraft = { viewModel.removeAiDraft(it) },
+                onCommitAiDrafts = { viewModel.commitSelectedAiDrafts() },
+                onResetAiGeneration = { viewModel.clearAiGenerationState(clearPrompt = false) },
+                onOpenAiSettings = { tab ->
+                    viewModel.clearAiConnectionStatus()
+                    quickAiSettingsTab = tab
                 }
+            )
+        }
+
+        // Quick AI & Voice Settings sheet opened directly from New Task AI composer
+        if (quickAiSettingsTab != null) {
+            AiSettingsSheet(
+                sheetState = quickAiSettingsSheetState,
+                settings = aiSettings,
+                fetchedModelsByProvider = fetchedModelsByProvider,
+                isFetchingModels = isFetchingModels,
+                connectionStatus = aiConnectionStatus,
+                initialTab = quickAiSettingsTab ?: 0,
+                onDismiss = { quickAiSettingsTab = null },
+                onSaveProviderConfig = { provider, apiKey, modelId, baseUrl ->
+                    viewModel.saveAiProviderConfig(provider, apiKey, modelId, baseUrl)
+                },
+                onSetActiveProvider = { provider ->
+                    viewModel.setActiveAiProvider(provider)
+                },
+                onFetchModels = { provider, apiKey, baseUrl ->
+                    viewModel.fetchModelsForProvider(provider, apiKey, baseUrl)
+                },
+                onTestConnection = { provider, apiKey, modelId, baseUrl ->
+                    viewModel.testAiProviderConnection(provider, apiKey, modelId, baseUrl)
+                },
+                onSaveAssemblyAiConfig = { apiKey, speechModel, languageCode, prompt ->
+                    viewModel.saveAssemblyAiConfig(apiKey, speechModel, languageCode, prompt)
+                },
+                onClearConnectionStatus = { viewModel.clearAiConnectionStatus() }
             )
         }
 
